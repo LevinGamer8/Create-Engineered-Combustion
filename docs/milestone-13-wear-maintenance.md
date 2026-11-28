@@ -638,5 +638,6 @@ future temperature system.
   can only accumulate motored wear, and being motored with an open intake really
   is unfiltered — but the overlay shows `No Carburetor` and `Wear Risk: No Air
   Filter` together, which reads slightly oddly.
-- **Wear is not yet visible on any model.** Diagnosis is entirely through the
-  goggles.
+- **Wear is visible on the moving parts only.** The piston, rod and crank age
+  through four texture stages (see [assets](assets.md#wear-you-can-see)); the
+  static castings do not, and diagnosis still goes through the goggles.

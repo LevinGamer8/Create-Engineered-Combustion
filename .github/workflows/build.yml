@@ -69,6 +69,11 @@ jobs:
       # whenever the runner image changed its audio libraries, which is exactly
       # the kind of red build that teaches people to ignore CI. Sound changes are
       # reviewed by listening to them.
+      #
+      # tools/generate_hd_textures.py (the realistic resource packs and the wear
+      # stages) is not run here either: numpy's FFT may round a last bit
+      # differently on another build, and one bit changes a texel. Its output is
+      # still covered by checkModels, which fails if a pack lacks a sprite.
       - name: Generated assets are up to date
         run: |
           python3 tools/generate_engine_models.py

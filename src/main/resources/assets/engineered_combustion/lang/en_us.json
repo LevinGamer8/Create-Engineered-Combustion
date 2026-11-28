@@ -144,5 +144,8 @@
   "engineered_combustion.gui.wear_risk.overspeed": "Overspeed",
   "engineered_combustion.gui.wear_risk.heavy_load": "Heavy Load",
   "engineered_combustion.gui.stop_engine_before_servicing": "Stop the engine before servicing",
-  "engineered_combustion.gui.value.unavailable": "Unavailable"
+  "engineered_combustion.gui.value.unavailable": "Unavailable",
+  "pack.engineered_combustion.realistic_64": "Engineered Combustion: Realistic Engine 64x",
+  "pack.engineered_combustion.realistic_128": "Engineered Combustion: Realistic Engine 128x",
+  "pack.engineered_combustion.realistic_256": "Engineered Combustion: Realistic Engine 256x"
 }

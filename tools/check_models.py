@@ -28,6 +28,7 @@ ASSETS = pathlib.Path(__file__).resolve().parents[1] \
     / "src/main/resources/assets/engineered_combustion"
 ROOT = ASSETS / "models/block"
 NS = "engineered_combustion:"
+PACKS = pathlib.Path(__file__).resolve().parents[1] / "src/main/resources/resourcepacks"
 
 AXES = {"x": 0, "y": 1, "z": 2}
 FACE_AXIS = {"east": ("x", 1), "west": ("x", 0), "up": ("y", 1),
@@ -309,6 +310,45 @@ def check_references():
     return problems
 
 
+def png_size(path):
+    with open(path, "rb") as f:
+        head = f.read(24)
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
+def check_packs():
+    """Every realistic pack has to cover every engine sprite a model uses.
+
+    A pack that misses one does not fail: the game quietly falls back to the
+    32x32 sprite, and one pixel-art part in an otherwise realistic engine is the
+    kind of thing nobody notices until it is in a screenshot. Oil Shale stays
+    out on purpose - it sits in vanilla stone - and so do the fluids, which sit
+    next to vanilla water.
+    """
+    problems = []
+    used = set()
+    for path in sorted((ASSETS / "models").rglob("*.json")):
+        for ref in json.loads(path.read_text()).get("textures", {}).values():
+            if ref.startswith(NS + "block/") and ref != NS + "block/oil_shale":
+                used.add(ref[len(NS):])
+    for pack in sorted(p for p in PACKS.glob("realistic_*") if p.is_dir()):
+        size = int(pack.name.rsplit("_", 1)[1])
+        tex = pack / "assets/engineered_combustion/textures"
+        if not (pack / "pack.mcmeta").exists():
+            problems.append(f"{pack.name}: no pack.mcmeta")
+        for sprite in sorted(used):
+            png = tex / (sprite + ".png")
+            if not png.exists():
+                problems.append(f"{pack.name}: missing {sprite}")
+                continue
+            for suffix in ("", "_n", "_s"):
+                part = tex / (sprite + suffix + ".png")
+                if part.exists() and png_size(part) != (size, size):
+                    problems.append(f"{pack.name}: {sprite}{suffix} is "
+                                    f"{png_size(part)}, not {size}x{size}")
+    return problems
+
+
 def main():
     bad = 0
     for path in sorted(ROOT.glob("*.json")):
@@ -350,6 +390,12 @@ def main():
         print(f"      coplanar {face:5s} area {area:6.2f}"
               f"  {name_a} #{i}  vs  {name_b} #{j}")
     bad += len(seams)
+
+    packs = check_packs()
+    print(f"\n{'ok ' if not packs else 'BAD'} realistic resource packs")
+    for problem in packs:
+        print("      " + problem)
+    bad += len(packs)
 
     print(f"\n{bad} problem(s)")
     return 1 if bad else 0

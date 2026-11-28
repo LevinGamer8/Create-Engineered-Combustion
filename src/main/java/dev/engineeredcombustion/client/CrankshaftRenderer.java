@@ -51,7 +51,10 @@ public class CrankshaftRenderer implements BlockEntityRenderer<CrankshaftBlockEn
 		Axis axis = be.getAxis();
 		float angle = (float) Math.toRadians(be.getEngineState()
 			.getLocalRenderCrankAngleDegrees(be.getCylinderIndex(), partialTicks));
-		PartialModel crank = axis == Axis.X ? ECPartialModels.CRANK_ASSEMBLY_X : ECPartialModels.CRANK_ASSEMBLY_Z;
+		// Each section's own bearing wear, not the engine's average: one tired
+		// section in an inline-4 is a real state, and it should look like one.
+		int look = WearLook.of(be.getBearingWear()).ordinal();
+		PartialModel crank = (axis == Axis.X ? ECPartialModels.CRANK_ASSEMBLY_X : ECPartialModels.CRANK_ASSEMBLY_Z)[look];
 
 		CachedBuffers.partial(crank, be.getBlockState())
 			.rotateCentered(angle, Direction.get(AxisDirection.POSITIVE, axis))

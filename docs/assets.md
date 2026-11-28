@@ -8,7 +8,8 @@ commit what it wrote.
 
 | | |
 | --- | --- |
-| Textures, fluid sprites, bucket and item icons | `tools/generate_engine_textures.py` |
+| Textures, fluid sprites and item icons at 32x32 / 16x16 | `tools/generate_engine_textures.py` |
+| Realistic resource packs, LabPBR maps, wear stages | `tools/generate_hd_textures.py` |
 | Every block and item model | `tools/generate_engine_models.py` |
 | Recipes, tags, the Oil Shale loot table, worldgen | `tools/generate_survival_data.py` |
 | Static checks over what those wrote | `tools/check_models.py` |
@@ -37,6 +38,9 @@ name into a Python file for nothing. The generators leave them alone, so
 re-running everything and finding a clean tree is still the check that the
 generated half is current.
 
+`generate_hd_textures.py` needs numpy and is not part of that list: see
+[Realistic resource packs](#realistic-resource-packs) below.
+
 Both generators are deterministic - the noise runs off a fixed-seed LCG - so
 re-running them reproduces the committed assets byte for byte, and a diff that
 is not empty means something really changed.
@@ -57,12 +61,14 @@ sprite and whose periods divide the frame count, so a sprite tiles seamlessly
 with itself in space *and* runs from its last frame back into its first with no
 jump.
 
-**Items are 16x16**, vanilla's own item resolution. The buckets are drawn on
-vanilla's bucket silhouette - pressed pail, wire bail, and the mouth showing
-the surface of whatever is inside - so a Gasoline Bucket in the hotbar next to
-a Water Bucket reads as the same object holding something else. What separates
-the three fluid buckets from each other is the `body` parameter rather than a
-tint: see `bucket()`, and [milestone 8](milestone-8.md).
+**Items are 16x16**, vanilla's own item resolution.
+
+**The fluid buckets have no sprite.** They are vanilla's bucket with the
+fluid's still sprite masked into its mouth - NeoForge's `fluid_container`
+model, written by `generate_engine_models.py`, with the tint registered in
+`EngineeredCombustionClient`. A Gasoline Bucket is therefore always exactly
+vanilla's bucket, including under a resource pack that repaints vanilla's, and
+only its contents say what it holds.
 
 **Oil Shale is 16x16**, unlike every other block texture here. Every neighbour
 it ever has is a vanilla stone texture, and an ore at twice the texel density of
@@ -101,6 +107,90 @@ It also checks that every texture a model declares exists on disk, that every
 `#ref` a face uses is declared, that no UV runs off its sprite, and that every
 blockstate variant points at a model that is there.
 
+## Realistic resource packs
+
+`tools/generate_hd_textures.py` writes three built-in resource packs under
+`src/main/resources/resourcepacks/`, registered in `EngineeredCombustionClient`
+and switched on by the player in the Resource Packs screen:
+
+| Pack | Engine sprites | Item icons | Size |
+| --- | --- | --- | --- |
+| `realistic_64` | 64x64 | 32x32 | about 1 MB |
+| `realistic_128` | 128x128 | 64x64 | about 3 MB |
+| `realistic_256` | 256x256 | 64x64 | about 11 MB |
+
+256 is the ceiling on purpose: that is sixteen texels per model unit, and most
+of the engine's parts - the rod, the plug, the lever - are a few units across,
+so beyond it a texel is smaller than a screen pixel at any normal distance and
+mipmapping throws the extra detail away. Item icons stop at 64 for the same
+reason at inventory scale.
+
+The 32x32 set is pixel art, placed texel by texel; at 256 that is not possible,
+so this generator draws **materials** - albedo, height, smoothness, metal,
+emission - and the colour sprite is the albedo lit by its own height field from
+the same upper-left light the 32x32 set fakes with its borders. Three rules
+keep the packs the same engine rather than a different one:
+
+- every layout coordinate is in the 32x32 set's texel space, so a ring groove
+  or a bolt is where the world-aligned UVs expect it at every resolution;
+- the noise is synthesised once at 256 in the frequency domain and cropped for
+  the smaller sizes, so the 64 pack has the 256 pack's blotches in the same
+  places, just without the finest grain;
+- each sprite is scaled to the mean colour of the 32x32 sprite it replaces, so
+  switching a pack on sharpens the engine without making it darker or lighter.
+
+Beside every block sprite sit LabPBR maps - `_n` (DirectX-style normal in RG,
+AO in B, height in A) and `_s` (perceptual smoothness, F0 or metal id, porosity,
+emission) - built from the same height field as the colour sprite. Vanilla
+ignores them; a shader pack that reads LabPBR gets real normals and metal
+reflections from them. Iron is metal id 230, the piston 232 (aluminium), and
+brass and the carburetor's die-cast alloy 255 (albedo as F0).
+
+Oil Shale and the fluids are deliberately not in the packs: both always sit
+next to vanilla blocks, which stay 16x16.
+
+`check_models.py` asserts that every pack covers every engine sprite any model
+uses, at the pack's resolution, because a missing one does not fail - the game
+silently falls back to the 32x32 sprite and leaves one pixel-art part in a
+realistic engine.
+
+### Not in CI
+
+The generator uses numpy's FFT, whose last-bit rounding is not guaranteed to be
+identical across numpy builds and CPUs, and one bit is enough to change a
+rounded texel. So, like `generate_sounds.py`, it is run by hand
+(`pip install numpy`, then `python3 tools/generate_hd_textures.py`, optionally
+naming `base` or a pack id to write only that) and its output is reviewed by
+looking at it. It is deterministic on a given machine.
+
+## Wear you can see
+
+Wear ([milestone 13](milestone-13-wear-maintenance.md)) changes how the moving
+parts look. `client/WearLook.java` maps the six condition bands onto four
+stages - clean (Pristine, Good), `used`, `worn` (Worn, Poor), `critical` - and
+the renderers pick the piston, rod and crank partial for the stage of the
+part's own wear: piston wear for the piston and rod, which leave the bore
+together as one Piston Assembly, and each crankshaft section's own bearing
+wear for its crank.
+
+Each staged model is a child of the clean one that swaps textures only, so
+wear can never change a part's shape and the model invariants above hold for
+the stages by construction. The Piston Assembly and Crankshaft item models
+switch between the same stages through the `engineered_combustion:wear` item
+property, so a worn part in the inventory looks as worn as it did in the
+engine.
+
+What each stage shows is what that wear really looks like: lacquer, scuffing
+and blow-by soot on the piston skirt; carbon building to a crust on the crown;
+oil darkening and sludge on the rod and crank webs; and score marks, then
+temper colours, on the crank journals. The crank's journals use their own
+sprite name, `crank_journal`, so they can score and blue without every bolt in
+the engine, which shares the `journal` sprite, doing the same.
+
+The 32x32 stages are drawn by `generate_hd_textures.py` as an overlay on the
+pixel art `generate_engine_textures.py` wrote, at reduced lighting strength so
+they stay pixel art; the packs carry their own stages at full resolution.
+
 ## Looking at it
 
 `tools/preview_engine.py <dir>` loads the real models and the real textures,
@@ -109,3 +199,6 @@ of the assembled engine from three angles at four crank angles. It is not a
 Minecraft client and it does not prove anything about how the game will stitch
 the atlas - but it is how the geometry gets looked at at all in an environment
 that cannot resolve NeoForge, and a broken model is obvious in it.
+
+`PREVIEW_PACK=realistic_256 python3 tools/preview_engine.py <dir>` renders the
+same views with one of the realistic packs on top.

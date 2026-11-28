@@ -144,5 +144,8 @@
   "engineered_combustion.gui.wear_risk.overspeed": "Überdrehzahl",
   "engineered_combustion.gui.wear_risk.heavy_load": "Hohe Last",
   "engineered_combustion.gui.stop_engine_before_servicing": "Motor vor der Wartung abstellen",
-  "engineered_combustion.gui.value.unavailable": "Nicht verfügbar"
+  "engineered_combustion.gui.value.unavailable": "Nicht verfügbar",
+  "pack.engineered_combustion.realistic_64": "Engineered Combustion: Realistischer Motor 64x",
+  "pack.engineered_combustion.realistic_128": "Engineered Combustion: Realistischer Motor 128x",
+  "pack.engineered_combustion.realistic_256": "Engineered Combustion: Realistischer Motor 256x"
 }

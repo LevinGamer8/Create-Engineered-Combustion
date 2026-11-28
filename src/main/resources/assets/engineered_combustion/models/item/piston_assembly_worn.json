@@ -1,0 +1,9 @@
+{
+  "parent": "engineered_combustion:item/piston_assembly",
+  "textures": {
+    "particle": "engineered_combustion:block/piston_worn",
+    "side": "engineered_combustion:block/piston_worn",
+    "crown": "engineered_combustion:block/piston_crown_worn",
+    "rod": "engineered_combustion:block/conrod_worn"
+  }
+}

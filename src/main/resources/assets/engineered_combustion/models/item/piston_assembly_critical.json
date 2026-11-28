@@ -1,0 +1,9 @@
+{
+  "parent": "engineered_combustion:item/piston_assembly",
+  "textures": {
+    "particle": "engineered_combustion:block/piston_critical",
+    "side": "engineered_combustion:block/piston_critical",
+    "crown": "engineered_combustion:block/piston_crown_critical",
+    "rod": "engineered_combustion:block/conrod_critical"
+  }
+}

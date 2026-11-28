@@ -70,6 +70,18 @@ pip install numpy soundfile
 python3 tools/generate_sounds.py
 ```
 
+`generate_hd_textures.py`, which writes the realistic resource packs and the
+wear-stage sprites, also needs `numpy` and is also not run in CI, because FFT
+rounding can differ by a bit between numpy builds. Run it after changing it or
+anything it imports from `generate_engine_textures.py`, and review its output by
+eye; `check_models.py` (which CI does run) still fails if a pack is missing a
+sprite. See `docs/assets.md`.
+
+```
+pip install numpy
+python3 tools/generate_hd_textures.py
+```
+
 **8. Behaviour changes need tests and documentation.**
 Any change to how the engine behaves must come with:
 

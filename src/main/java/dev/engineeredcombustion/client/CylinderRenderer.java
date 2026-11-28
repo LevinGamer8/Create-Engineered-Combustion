@@ -71,7 +71,11 @@ public class CylinderRenderer implements BlockEntityRenderer<CylinderBlockEntity
 		// the piston and the rod together and they cannot come apart.
 		float lift = (CrankMath.wristPinHeight(crankAngle) - CrankMath.WRIST_PIN_MODEL_HEIGHT) / 16.0F;
 
-		CachedBuffers.partial(ECPartialModels.PISTON, state)
+		// Piston wear is the piston's and the rod's: both come out of the bore as
+		// one Piston Assembly, so both age together.
+		int look = WearLook.of(be.getPistonWear()).ordinal();
+
+		CachedBuffers.partial(ECPartialModels.PISTON[look], state)
 			.translate(0, lift, 0)
 			.light(light)
 			.renderInto(ms, vertices);
@@ -79,7 +83,7 @@ public class CylinderRenderer implements BlockEntityRenderer<CylinderBlockEntity
 		// The rod swings in the plane containing the cylinder and perpendicular
 		// to the crankshaft, so which way it leans depends on the engine's axis.
 		Axis axis = be.getEngineAxisForRender();
-		PartialModel rod = axis == Axis.X ? ECPartialModels.CONNECTING_ROD_X : ECPartialModels.CONNECTING_ROD_Z;
+		PartialModel rod = (axis == Axis.X ? ECPartialModels.CONNECTING_ROD_X : ECPartialModels.CONNECTING_ROD_Z)[look];
 
 		CachedBuffers.partial(rod, state)
 			.translate(0, lift, 0)

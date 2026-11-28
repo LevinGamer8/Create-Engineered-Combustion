@@ -9,9 +9,11 @@ Three sets live here, at the resolution each one belongs at:
   ``.mcmeta`` files that drive them. Fluid sprites have to be 16 wide: the
   fluid renderer, Create's tanks and the carburetor's sight window all sample
   them at block scale next to vanilla water;
-* the 16x16 bucket items, drawn on vanilla's own bucket silhouette so a
-  Gasoline Bucket sits in the hotbar next to a Water Bucket without looking
-  like it came from a different game.
+* the 16x16 item icons for the small parts and materials.
+
+The fluid buckets have no sprite of their own: they are vanilla's bucket with
+the fluid's still sprite masked into it (NeoForge's ``fluid_container`` model,
+written by generate_engine_models.py).
 
 Pure stdlib (zlib + struct) PNG writer - no Pillow in this environment.
 Every texture is deterministic: the noise uses a fixed-seed LCG so re-running
@@ -880,132 +882,6 @@ def animation_meta(frametime):
     return {"animation": {"frametime": frametime}}
 
 
-# --------------------------------------------------------------------------
-# bucket items
-# --------------------------------------------------------------------------
-# Vanilla's bucket, redrawn rather than copied: the same pressed pail and wire
-# bail every vanilla fluid bucket uses, so a Gasoline Bucket in the hotbar next
-# to a Water Bucket reads as the same object holding something else. Only the
-# contents differ between the two, which is the whole idea of a fluid bucket.
-#
-# Rows are (y, x0, x1), both x bounds inclusive, top to bottom.
-PAIL = ([(4, 2, 13)] + [(y, 3, 12) for y in range(5, 10)]
-        + [(y, 4, 11) for y in range(10, 13)]
-        + [(y, 5, 10) for y in range(13, 15)])
-# The bail is one texel thick: a rounded shoulder, then a vertical run down the
-# flanks to the rim. Sloping it all the way to the rim instead turns the gap
-# under it into a clean triangle and the whole item reads as a lantern.
-BAIL = ((0, 6, 9), (1, 4, 5), (1, 10, 11), (2, 3, 3), (2, 12, 12),
-        (3, 3, 3), (3, 12, 12))
-MOUTH = 4                         # the rim row, where the surface is visible
-FLUID_TOP, FLUID_BOTTOM = 5, 12   # rows holding contents; below that is the base
-
-STEEL_HI = (208, 212, 218, 255)
-STEEL_LI = (176, 181, 189, 255)
-STEEL_MI = (143, 148, 156, 255)
-STEEL_SH = (105, 110, 118, 255)
-STEEL_DK = (68, 72, 79, 255)
-
-
-def bucket(palette, body=1.0):
-    """One filled bucket.
-
-    `palette` is the fluid's (deep, base, high) triple. `body` is how thick the
-    contents look, from 0 (thin and clear, like gasoline) to 1 (heavy and opaque,
-    like crude), and it is the whole reason three buckets of three different
-    dark liquids do not look like three recolours of one sprite:
-
-    * a *thin* fluid is lit right through, so its surface is bright, the sheen
-      down the lit wall is strong, and the depth gradient from top to bottom is
-      long and smooth - you can see into it;
-    * a *thick* fluid stops light at the surface, so the surface is barely
-      brighter than the body, the sheen collapses to a single specular pixel on
-      the meniscus, and the fluid goes dark immediately below the rim.
-
-    That is a real difference in how the two are drawn rather than a difference
-    in tint, which is what makes Engine Oil and Crude Oil - two dark browns -
-    distinguishable in a hotbar at all.
-    """
-    deep, base, high = (c + (255,) for c in palette)
-    clarity = 1.0 - body
-    px = blank(size=ITEM)
-
-    # --- wire bail. Lit on the left limb, shadowed on the right, so the loop
-    # reads as round rather than as two posts.
-    for (y, x0, x1) in BAIL:
-        for x in range(x0, x1 + 1):
-            px[y][x] = STEEL_MI if x < 8 else STEEL_SH
-    for x in range(6, 10):
-        px[0][x] = STEEL_LI                    # the light catches the top bend
-
-    # --- pail. A left-to-right ramp across every row turns a flat trapezoid
-    # into a cylinder: dark rolled edge, highlight, body, shadow, dark edge.
-    for (y, x0, x1) in PAIL:
-        for x in range(x0, x1 + 1):
-            if x in (x0, x1):
-                c = STEEL_DK
-            elif x == x0 + 1:
-                c = STEEL_HI
-            elif x >= x1 - 1:
-                c = STEEL_SH
-            else:
-                c = STEEL_LI if x <= x0 + 3 else STEEL_MI
-            px[y][x] = c
-
-    # --- rolled rim, and the shadowed underside of the base
-    for x in range(3, 13):
-        px[4][x] = STEEL_HI if x < 9 else STEEL_LI
-    px[4][2] = px[4][13] = STEEL_MI
-    for x in range(6, 10):
-        px[13][x] = STEEL_MI
-        px[14][x] = STEEL_SH
-    px[14][5] = px[14][10] = STEEL_DK
-
-    # --- contents.
-    #
-    # The item is seen from slightly above, so the rim row is the mouth: it
-    # shows the surface as a wide band with only the rolled edge either side of
-    # it. Everything below is behind the front wall, which is why the window
-    # there is two texels narrower on each side. Filling the mouth with metal
-    # instead - a bright bar across the full width - is what makes a bucket
-    # sprite read as a lantern.
-    # How bright the open surface is depends on how far light gets into the
-    # fluid: gasoline's mouth is nearly its highlight colour, crude's is barely
-    # above its body.
-    surface = mix(base, high, 0.35 + 0.55 * clarity)
-    for x in range(4, 12):
-        px[MOUTH][x] = mix(surface, base, 0.45) if x in (4, 11) else surface
-    # One specular pixel on the meniscus. On a thick fluid this is the only
-    # thing that says there is a surface at all; on a thin one it is a glint on
-    # top of an already-lit mouth.
-    px[MOUTH][6] = mix(surface, high, 0.55 + 0.35 * body)
-
-    # The window narrows with the taper on its own, because it is derived from
-    # the silhouette rather than hard-coded.
-    #
-    # Depth: a thin fluid darkens gradually over the whole window, a thick one
-    # is already at its deep tone one row under the rim. `t` is how far down the
-    # window a row is; raising it to a power greater than one for a thick fluid
-    # is what front-loads the darkening.
-    spans = {y: (x0, x1) for (y, x0, x1) in PAIL}
-    rows = FLUID_BOTTOM - FLUID_TOP
-    falloff = 1.0 - 0.6 * body
-    for y in range(FLUID_TOP, FLUID_BOTTOM + 1):
-        x0, x1 = spans[y]
-        t = ((y - FLUID_TOP) / rows) ** falloff
-        for x in range(x0 + 2, x1 - 1):
-            if y == FLUID_TOP:
-                c = mix(base, high, 0.15 + 0.45 * clarity)   # lit by the mouth
-            else:
-                c = mix(base, deep, 0.15 + 0.6 * t)
-            if x == x0 + 2:
-                c = mix(c, high, 0.10 + 0.26 * clarity)      # sheen, lit wall
-            elif x == x1 - 2:
-                c = mix(c, deep, 0.42)
-            px[y][x] = c
-    return px
-
-
 TEXTURES = {
     "block/cast_iron": t_cast_iron,
     "block/crankshaft": t_crankcase,
@@ -1052,15 +928,6 @@ FLUIDS = {
     "block/crude_oil_flow": (CRUDE_OIL_FLUID, FLOW_WAVES, 4, 1.15),
 }
 
-# name -> (palette, body). See `bucket`: body is what makes three dark liquids
-# read as three different substances rather than three tints.
-BUCKETS = {
-    "item/gasoline_bucket": (GASOLINE_FLUID, 0.1),
-    "item/engine_oil_bucket": (ENGINE_OIL_FLUID, 0.6),
-    "item/crude_oil_bucket": (CRUDE_OIL_FLUID, 1.0),
-}
-
-
 def write_meta(path, meta):
     with open(path, "w") as f:
         json.dump(meta, f, indent=2)
@@ -1077,7 +944,3 @@ if __name__ == "__main__":
         write_png(png, fluid_sprite(palette, waves, contrast=contrast))
         write_meta(png + ".mcmeta", animation_meta(frametime))
         print("wrote", name + ".png", f"({FLUID_FRAMES} frames)")
-
-    for name, (palette, body) in BUCKETS.items():
-        write_png(os.path.join(OUT, name + ".png"), bucket(palette, body))
-        print("wrote", name + ".png")

@@ -1,0 +1,8 @@
+{
+  "parent": "engineered_combustion:block/crank_assembly_x",
+  "textures": {
+    "particle": "engineered_combustion:block/crank_journal_critical",
+    "steel": "engineered_combustion:block/crank_journal_critical",
+    "web": "engineered_combustion:block/crank_web_critical"
+  }
+}

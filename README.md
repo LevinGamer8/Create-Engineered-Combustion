@@ -148,6 +148,13 @@ balance numbers exist in exactly one place. See [`docs/assets.md`](docs/assets.m
 for what writes what, why the resolutions differ, and the two model invariants
 `tools/check_models.py` enforces.
 
+The mod ships three built-in resource packs, **Realistic Engine 64x, 128x and
+256x**, selectable in the Resource Packs screen. They replace the engine's
+textures with realistic materials and include LabPBR normal and specular maps
+for shader packs. The piston, connecting rod and crankshaft visibly age with
+their wear, with or without a pack. The fluid buckets are vanilla's own bucket
+with the fluid inside.
+
 ## Milestones
 
 * **Milestone 0** - clean NeoForge 1.21.1 + Create 6.0.10 workspace, mod entry

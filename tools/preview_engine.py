@@ -66,12 +66,20 @@ def write_png(path, buf, W, H):
 
 
 TEXCACHE = {}
+# PREVIEW_PACK=realistic_256 renders with one of the built-in resource packs on
+# top, falling back to the mod's own sprite wherever the pack has none.
+PACK = os.environ.get("PREVIEW_PACK")
+PACK_TEX = (os.path.join(os.path.dirname(os.path.dirname(ASSETS)), "resourcepacks", PACK,
+                         "assets/engineered_combustion/textures") if PACK else None)
 
 
 def tex(ref):
     name = ref.split(":", 1)[1]
     if name not in TEXCACHE:
-        TEXCACHE[name] = read_png(os.path.join(ASSETS, "textures", name + ".png"))
+        path = os.path.join(ASSETS, "textures", name + ".png")
+        if PACK_TEX and os.path.exists(os.path.join(PACK_TEX, name + ".png")):
+            path = os.path.join(PACK_TEX, name + ".png")
+        TEXCACHE[name] = read_png(path)
     return TEXCACHE[name]
 
 

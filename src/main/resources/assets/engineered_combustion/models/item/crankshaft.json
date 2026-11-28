@@ -2987,5 +2987,25 @@
       },
       "shade": true
     }
+  ],
+  "overrides": [
+    {
+      "predicate": {
+        "engineered_combustion:wear": 1.0
+      },
+      "model": "engineered_combustion:item/crankshaft_used"
+    },
+    {
+      "predicate": {
+        "engineered_combustion:wear": 2.0
+      },
+      "model": "engineered_combustion:item/crankshaft_worn"
+    },
+    {
+      "predicate": {
+        "engineered_combustion:wear": 3.0
+      },
+      "model": "engineered_combustion:item/crankshaft_critical"
+    }
   ]
 }
