@@ -1,8 +1,10 @@
 # Milestone 15B — manual acceptance checklist
 
-Everything below needs a running Minecraft. None of it was verified in the
-environment that produced the branch. Test on
-`claude/milestone-15b-four-stroke-integration-kh9pcr` only.
+Everything below needs a running Minecraft and somebody looking and listening. It now
+includes Milestone 16. `runGameTestServer` checks the parts a machine can judge: F1 to
+F5, D9, D10 and T1 to T3 in outline. What it covers is listed in
+[`milestone-16-temperature-cooling.md`](milestone-16-temperature-cooling.md). No line
+here has been ticked by a person.
 
 Two behaviour changes to expect before you start, so they do not read as bugs:
 
@@ -132,11 +134,26 @@ Why these exist is in `milestone-15b-silhouette.md`; before/after renders are in
 
 ---
 
+## T — Temperature, cooling and the new sounds (Milestone 16)
+
+| | Do this | Expect |
+| --- | --- | --- |
+| **T1** | Run an inline-4 flat out under full load without a radiator, with goggles on. | Warm, then hot, then overheated. Capacity falls, the engine keeps running. |
+| **T2** | Put a Radiator on the end opposite the Flywheel and fill it from a pipe. | It settles near 90 °C. The fan turns with the engine, the sight glass shows the level, nothing clips. |
+| **T3** | Let the radiator run empty. | Steam while it boils, then no more cooling. |
+| **T4** | Listen to R1, R2, R3 and R4 in turn, then load and unload one. | Four different engines. Load is audible: lower and fuller. |
+| **T5** | Take one spark plug out of a running R4. | An audible gap, with the recording option off **and** on. |
+| **T6** | Switch the recording on in the mod's settings and go from idle to full throttle. | No click, no doubled sound, no loop left over after stopping. Decide whether it should be the default. |
+| **T7** | Leave a running engine, come back; and stand at a chunk border so that only half of it is loaded. | It continues, or waits. It never splits, and never leaves capacity behind. |
+| **T8** | Use each realistic pack, also with a shader that reads LabPBR. | Metal looks like metal, no wrong highlights. |
+
+---
+
 ## P — Ponder
 
 | | Do this | Expect |
 | --- | --- | --- |
-| **P1** | Open Ponder on every engine block and page through all **nine** scenes to the end. | No crash, no missing scene, no scene that ends early. |
+| **P1** | Open Ponder on every engine block and page through all **ten** scenes to the end. | No crash, no missing scene, no scene that ends early. |
 | **P2** | Read the new **"The Four-Stroke Cycle"** scene. | Understandable with no engine knowledge. Intake, compression, power, exhaust, then why the flywheel matters. On the intake step a blue trace appears at the intake valve; on the exhaust step an orange trace at the header and grey smoke from the stack, which the text points at. |
 | **P3** | Read the assembly scene. | Camshaft installation is shown, and shown as **required** before the engine will start. |
 | **P4** | On every text step in every scene, check what is highlighted. | The highlight points at the object the sentence is teaching. No broad box covering half the machine; no highlight left over from the previous step. |

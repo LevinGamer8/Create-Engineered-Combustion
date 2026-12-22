@@ -3,7 +3,7 @@
 This is the first pass at voicing an engine with **real recordings** instead of
 synthetic sound. It is deliberately narrow: one layout, one phase, two recordings.
 Its job is to be listened to in game next to the synthetic engines, before the
-remaining speed bands are recorded.
+remaining speed bands are recorded. It is a client option, **off by default**.
 
 ## The recordings
 
@@ -23,25 +23,23 @@ starter-motor work.
 
 ## When the recording plays
 
-`RecordedEngineAudio.isActive`:
+**Only if switched on.** The client option `recordedInlineFour` is off by default,
+because nobody has yet compared the two voices in the game and chosen this one.
 
-```
-engine.getCylinderCount() == 4
-&& engine.getPhase() == EnginePhase.RUNNING
-&& engine.isActivelyGenerating()
-```
-
-`isActivelyGenerating()` is the existing, server-authoritative, synchronised
-predicate for "combustion is genuinely happening": RUNNING, structure valid,
-ignition on, fuel or a power stroke still in progress, above stall speed, and at
-least one cylinder recently fired. So:
+Then `RecordedEngineAudio.isActive` has to agree: four cylinders, phase RUNNING,
+actively generating, and **all four cylinders firing steadily**. A recording of a
+healthy engine must not play over a sick one, so the first missed charge gives the
+engine its own voice back, and it returns after the cylinders have been steady for
+three cycles. `CylinderFiringMonitor` decides that from the combustion events the
+client already receives.
 
 | Engine | Sound |
 | --- | --- |
 | R1, R2, R3, any phase | unchanged Milestone 15B event-driven four-stroke sound |
 | R4 STOPPED, CRANKING, STARTING, COASTING | unchanged mechanical/event-driven sound |
 | R4 spun by the network without combusting | unchanged mechanical sound (never RUNNING + generating) |
-| R4 RUNNING and generating | recorded layers only |
+| R4 running with a dead or misfiring cylinder | unchanged event-driven sound, misfires audible |
+| R4 RUNNING, all four firing, option on | recorded layers only |
 
 ## What the recording replaces
 

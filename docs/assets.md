@@ -208,7 +208,7 @@ same views with one of the realistic packs on top.
 
 The engine sounds come from two different places, and they are kept apart.
 
-**Synthetic.** `engine_mechanical`, `engine_combustion_loop`, `engine_fire_1..3`,
+**Synthetic.** `engine_mechanical`, `engine_load`, `engine_combustion_loop`, `engine_fire_1..3`,
 `engine_spark`, `engine_start`, `engine_stall` and `engine_stop` are generated
 from noise, impulses and filters by `tools/generate_sounds.py`. Nothing in them is
 sampled or recorded. The generator only ever writes and removes the files it
@@ -220,8 +220,8 @@ manufacturer supplied or endorsed them.
 
 | File | What it is | Sound event | Played |
 | --- | --- | --- | --- |
-| `golf_r4_idle_1000_loop.ogg` | ~1000 RPM, 9.75 s seamless loop, mono 48 kHz Vorbis | `engine_recorded_r4_idle` | by a running inline-4 |
-| `golf_r4_1500_loop.ogg` | ~1500 RPM, 9.75 s seamless loop, mono 48 kHz Vorbis | `engine_recorded_r4_1500` | by a running inline-4 |
+| `golf_r4_idle_1000_loop.ogg` | ~1000 RPM, 9.75 s seamless loop, mono 48 kHz Vorbis | `engine_recorded_r4_idle` | by a healthy inline-4, if switched on |
+| `golf_r4_1500_loop.ogg` | ~1500 RPM, 9.75 s seamless loop, mono 48 kHz Vorbis | `engine_recorded_r4_1500` | by a healthy inline-4, if switched on |
 | `golf_r4_warm_start.ogg` | warm start, speech removed, 5.1 s | `engine_recorded_r4_warm_start` | **never** (see below) |
 
 They are not generator output: do not regenerate, re-encode or hand-edit them.
@@ -231,6 +231,6 @@ The warm-start clip is the real car's **electric starter motor**, while this mod
 engines are started with a Hand Crank, so it is registered but nothing plays it.
 It is kept for future starter-motor work.
 
-How the loops are used - only for an inline-4, only while genuinely running,
-cross-faded by speed - is described in
+How the loops are used - a client option, only for an inline-4, only while all four
+cylinders fire, cross-faded by speed - is described in
 [`recorded-r4-audio.md`](recorded-r4-audio.md).
