@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Generates the language keys the Ponder scenes need, in both languages.
 
-Ponder builds a translation key for every line of scene text - `text_0`,
-`text_1`, ... in the order the storyboard calls `.text(...)` - and looks it up
+Ponder builds a translation key for every line of scene text - `text_1`,
+`text_2`, ... in the order the storyboard calls `.text(...)` - and looks it up
 through `I18n`, which returns the KEY rather than the default when it is
 missing. So a scene whose keys are absent renders as
 `engineered_combustion.ponder.starting_an_engine.text_3` on screen. Every line
@@ -364,7 +364,9 @@ def main():
     for scene_id, (title, texts) in sorted(scenes.items()):
         english[f"{PREFIX}{scene_id}.header"] = title
         deutsch[f"{PREFIX}{scene_id}.header"] = german(title)
-        for index, text in enumerate(texts):
+        # From 1: PonderScene starts its textIndex there. Counting from 0 drops the first
+        # line of every scene and shows each later one a step early.
+        for index, text in enumerate(texts, 1):
             english[f"{PREFIX}{scene_id}.text_{index}"] = text
             deutsch[f"{PREFIX}{scene_id}.text_{index}"] = german(text)
         print(f"  {scene_id}: {len(texts)} line(s)")

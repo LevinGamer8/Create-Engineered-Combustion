@@ -316,7 +316,7 @@ def check_ponder(lang):
         elif lang["en_us"][header] != title:
             problem(f"{scene_id}: header key says {lang['en_us'][header]!r}, "
                     f"the Java says {title!r}")
-        for index, text in enumerate(texts):
+        for index, text in enumerate(texts, 1):  # as PonderScene.textIndex
             key = f"{NS}.ponder.{scene_id}.text_{index}"
             for name in ("en_us", "de_de"):
                 if key not in lang[name]:
@@ -330,7 +330,7 @@ def check_ponder(lang):
     expected = {f"{NS}.ponder.{scene_id}.header" for scene_id in scenes}
     expected |= {f"{NS}.ponder.{scene_id}.text_{index}"
                  for scene_id, (_, texts) in scenes.items()
-                 for index in range(len(texts))}
+                 for index in range(1, len(texts) + 1)}
     expected |= {f"{NS}.ponder.tag.engines", f"{NS}.ponder.tag.engines.description"}
     for key in sorted(k for k in lang["en_us"] if k.startswith(f"{NS}.ponder.")):
         if key not in expected:
