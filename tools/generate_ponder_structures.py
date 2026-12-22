@@ -93,7 +93,9 @@ def write_nbt(path, root):
     # mtime=0 so the file is byte-reproducible and CI's "generated assets are up
     # to date" check compares content rather than the clock.
     with open(path, "wb") as raw:
-        with gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as gz:
+        # The level is written out because its default is not the same in every Python,
+        # and the committed files are compared byte for byte.
+        with gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=9, mtime=0) as gz:
             gz.write(data)
 
 
