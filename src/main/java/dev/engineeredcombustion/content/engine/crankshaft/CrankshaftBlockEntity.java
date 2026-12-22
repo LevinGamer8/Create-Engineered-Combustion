@@ -37,6 +37,7 @@ import dev.engineeredcombustion.content.engine.control.EngineControlState;
 import dev.engineeredcombustion.content.engine.cylinder.CylinderBlockEntity;
 import dev.engineeredcombustion.content.engine.flywheel.EngineFlywheelBlockEntity;
 import dev.engineeredcombustion.content.engine.fourstroke.EngineSchema;
+import dev.engineeredcombustion.content.engine.fourstroke.FourStrokeCycle;
 import dev.engineeredcombustion.content.engine.fourstroke.FourStrokePhase;
 import dev.engineeredcombustion.content.engine.sump.OilSumpBlockEntity;
 import dev.engineeredcombustion.foundation.ECLang;
@@ -968,11 +969,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			controller.onEngineRemoved();
 			return;
 		}
-		engine.setPhase(EnginePhase.STOPPED);
-		engine.setSimulatedRpm(0.0F);
-		engine.setPublishedRpm(0.0F);
-		engine.setActivelyGenerating(false);
-		engine.setTicksSinceCombustion(-1);
+		engine.halt();
 		flywheelPos = null;
 		cachedFlywheel = null;
 		if (previousFlywheel != null && level != null && !level.isClientSide && level.isLoaded(previousFlywheel)
@@ -1017,6 +1014,13 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		// engine suspends, keeping its stored layout and every player-set control, and
 		// re-derives once the chunks are back.
 		if (placement.status() == EngineAssemblyStatus.INCOMPLETE_CHUNKS) {
+			// Unless the world is still loading in. Suspending stops the engine, and an
+			// engine that was running when the world was saved must not be stopped by a
+			// neighbouring chunk arriving a tick late. tick() waits it out, bounded by
+			// the same allowance, and suspends properly if the chunk never comes.
+			if (needsPostLoadReconcile && isEngineController()
+				&& postLoadWaitTicks < EngineTuning.POST_LOAD_RECONCILE_WAIT_TICKS)
+				return;
 			setAssemblySuspended(true);
 			return;
 		}
@@ -1249,12 +1253,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	 * makes sure Create hears about it.
 	 */
 	private void stopForRebuild() {
-		engine.setPhase(EnginePhase.STOPPED);
-		engine.setSimulatedRpm(0.0F);
-		engine.setActivelyGenerating(false);
-		engine.setTicksSinceCombustion(-1);
-		engine.setPublishedRpm(0.0F);
-		engine.requestGeneratedRepublish();
+		engine.halt();
 		// Whatever flywheel this section's old engine drove has to be told, or it
 		// would keep the network turning on a generated speed nobody will revise.
 		if (level != null && !level.isClientSide) {
@@ -2536,8 +2535,13 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		bearingWear = updated;
 
 		float quantised = EngineWearMath.quantiseWear(bearingWear);
-		if (quantised == syncedBearingWear)
+		if (quantised == syncedBearingWear) {
+			// The chunk still has to know it is worth saving: a hundredth of a service
+			// life is hours of running, and a chunk nobody marked would forget them.
+			// Flag only - no comparator pass, no packet.
+			level.blockEntityChanged(worldPosition);
 			return;
+		}
 		syncedBearingWear = quantised;
 		setChanged();
 		sync();
@@ -2564,6 +2568,15 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		super.read(tag, registries, clientPacket);
 		// WHICH SCHEMA WROTE THIS. Read first, because what every rotational key below
 		// means depends on the answer - see EngineSchema.
+		// The engine's shape, before anything that is counted per cylinder. Restored
+		// rather than re-derived only so that the first tick back has something to
+		// compare its own derivation against: a reload that found the default single
+		// cylinder where an inline-4 stood would read as the player having just
+		// rebuilt the engine, and would stop it.
+		cylinderIndex = Math.min(Math.max(tag.getInt(KEY_CYLINDER_INDEX), 0), EngineTuning.MAX_CYLINDERS - 1);
+		cylinderCount = Math.min(Math.max(tag.getInt(KEY_CYLINDER_COUNT), 1), EngineTuning.MAX_CYLINDERS);
+		sparkPlugMask = tag.getInt(KEY_SPARK_PLUG_MASK);
+
 		int schemaVersion = EngineSchema.versionOf(tag.getInt(KEY_SCHEMA_VERSION));
 		boolean legacySave = EngineSchema.needsMigration(schemaVersion);
 
@@ -2574,16 +2587,14 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			// piston exactly where the player left it, on the compression/power half,
 			// and makes that choice safe by refusing to carry anything that could turn
 			// into free power: no arming latch, no firing key, no burning charge.
-			engine.setCrankAngleDegrees(tag.getFloat(KEY_CRANK_ANGLE));
-			engine.setArmedMask(0);
-			engine.setLastFiredCycles(new long[0]);
+			engine.restoreCycle(cylinderCount, sparkPlugMask, 0L,
+				FourStrokeCycle.normalizeRevolution(tag.getFloat(KEY_CRANK_ANGLE)), 0, new long[0]);
 		} else {
 			// The authoritative pair, restored together. Persisted deliberately: two
 			// floats and a long, and keeping them means a chunk reload does not snap the
 			// piston to a new position OR put the valvetrain a stroke out of phase.
-			engine.setCyclePosition(tag.getLong(KEY_CYCLE_INDEX), tag.getFloat(KEY_CYCLE_ANGLE));
-			engine.setArmedMask(tag.getInt(KEY_ARMED));
-			engine.setLastFiredCycles(tag.getLongArray(KEY_LAST_FIRED));
+			engine.restoreCycle(cylinderCount, sparkPlugMask, tag.getLong(KEY_CYCLE_INDEX),
+				tag.getFloat(KEY_CYCLE_ANGLE), tag.getInt(KEY_ARMED), tag.getLongArray(KEY_LAST_FIRED));
 		}
 		// A running engine should survive a chunk reload rather than silently dying,
 		// so the phase and the engine's own momentum are restored too. Structure
@@ -2597,19 +2608,11 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		// - is a representation of this number and is rebuilt from it below.
 		engine.setSimulatedRpm(tag.getFloat(KEY_SIMULATED_RPM));
 
-		// The engine's shape. Restored rather than re-derived only so that the first
-		// tick back has something to compare its own derivation against: a reload
-		// that found the default single cylinder where an inline-4 stood would read
-		// as the player having just rebuilt the engine, and would stop it.
-		cylinderIndex = Math.min(Math.max(tag.getInt(KEY_CYLINDER_INDEX), 0), EngineTuning.MAX_CYLINDERS - 1);
-		cylinderCount = Math.min(Math.max(tag.getInt(KEY_CYLINDER_COUNT), 1), EngineTuning.MAX_CYLINDERS);
-		sparkPlugMask = tag.getInt(KEY_SPARK_PLUG_MASK);
 		// Restored rather than re-derived for the same reason the index and count are:
 		// so that an over-long run does not present itself as a valid engine for the
 		// tick or two before the first placement scan runs. The world decides on that
 		// tick, as always.
 		oversized = tag.getBoolean(KEY_OVERSIZED);
-		engine.setLayout(cylinderCount, sparkPlugMask);
 		// This section's own bearings. Absent from a world saved before this
 		// milestone, and getFloat answers 0 for a missing key, so every existing
 		// crankcase comes back pristine - which is the only honest answer for a part

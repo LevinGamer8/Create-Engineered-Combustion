@@ -126,6 +126,7 @@ sourceSets {
 var simulationTestClasses = [
     "EngineStabilityTests",
     "EngineReloadTests",
+    "EngineRebuildTests",
     "MultiCylinderTests",
     "SparkPlugTests",
     "EngineLayoutTests",

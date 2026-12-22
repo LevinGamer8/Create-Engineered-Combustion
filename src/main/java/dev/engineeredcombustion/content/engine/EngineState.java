@@ -1172,6 +1172,24 @@ public final class EngineState {
 		resetStartAttempt();
 	}
 
+	/**
+	 * Halts the engine because its structure changed or its blocks are going away.
+	 *
+	 * <p>The same standstill {@link #stop()} reaches on its own, plus the two
+	 * figures Create reads. Going through {@code stop()} is the point: a caller that
+	 * set the phase and the speed by hand would leave the charges, the arming latches
+	 * and a half-finished start attempt behind, and the rebuilt engine would find a
+	 * charge it never drew the moment somebody turned it over.
+	 */
+	public void halt() {
+		stop();
+		powerStrokeInProgress = false;
+		outputRpm = 0.0F;
+		publishedRpm = 0.0F;
+		publishedCapacityFactor = 0.0F;
+		requestGeneratedRepublish();
+	}
+
 	// ------------------------------------------------------------------------
 	// Combustion timing
 	// ------------------------------------------------------------------------
@@ -2009,6 +2027,19 @@ public final class EngineState {
 	}
 
 	/** Restores the authoritative position outright. */
+	public void restoreCycle(int cylinderCount, int sparkPlugMask, long cycleIndex, float cycleAngleDegrees,
+		int armedMask, long[] lastFiredCycles) {
+		// The layout first, always. Changing the cylinder count empties the latches,
+		// and rightly so - but a freshly constructed state has one cylinder, so
+		// restoring them before the count would throw away every charge an inline
+		// engine was holding when the world was saved.
+		setLayout(cylinderCount, sparkPlugMask);
+		position.set(cycleIndex, cycleAngleDegrees);
+		setArmedMask(armedMask);
+		setLastFiredCycles(lastFiredCycles);
+	}
+
+	/** Restores the authoritative cycle position alone. */
 	public void setCyclePosition(long cycleIndex, float cycleAngleDegrees) {
 		position.set(cycleIndex, cycleAngleDegrees);
 	}

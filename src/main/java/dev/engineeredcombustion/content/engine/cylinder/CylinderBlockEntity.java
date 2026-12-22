@@ -240,8 +240,11 @@ public class CylinderBlockEntity extends BlockEntity implements IHaveGoggleInfor
 		pistonWear = updated;
 
 		float quantised = EngineWearMath.quantiseWear(pistonWear);
-		if (quantised == syncedPistonWear)
+		if (quantised == syncedPistonWear) {
+			// Not worth a packet yet, but worth saving - see addBearingWear.
+			level.blockEntityChanged(worldPosition);
 			return;
+		}
 		syncedPistonWear = quantised;
 		// setChanged as part of the update: this is the point at which the value on
 		// disk would be meaningfully stale, and it is rare enough to be free.
