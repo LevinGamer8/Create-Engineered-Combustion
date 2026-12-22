@@ -6,8 +6,11 @@ import java.util.List;
 import org.jetbrains.annotations.Nullable;
 
 import dev.engineeredcombustion.content.engine.carburetor.CarburetorBlockEntity;
+import dev.engineeredcombustion.content.engine.cooling.RadiatorBlock;
+import dev.engineeredcombustion.content.engine.cooling.RadiatorBlockEntity;
 import dev.engineeredcombustion.content.engine.crankshaft.CrankshaftBlock;
 import dev.engineeredcombustion.content.engine.crankshaft.CrankshaftBlockEntity;
+import dev.engineeredcombustion.content.engine.cylinder.CylinderBlock;
 import dev.engineeredcombustion.content.engine.cylinder.CylinderBlockEntity;
 import dev.engineeredcombustion.content.engine.flywheel.EngineFlywheelBlock;
 import dev.engineeredcombustion.content.engine.flywheel.EngineFlywheelBlockEntity;
@@ -17,6 +20,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.Axis;
 import net.minecraft.core.Direction.AxisDirection;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
@@ -106,7 +110,7 @@ public record EngineComponents(BlockPos controllerPos, Axis axis,
 
 	@Nullable BlockPos oilSumpPos, @Nullable OilSumpBlockEntity oilSump,
 
-	boolean chunksLoaded) {
+	@Nullable RadiatorBlockEntity radiator, boolean chunksLoaded) {
 
 	/**
 	 * One cylinder of an engine: its place in the firing order, the crankshaft
@@ -411,7 +415,8 @@ public record EngineComponents(BlockPos controllerPos, Axis axis,
 			flywheelPos = null;
 
 		return new EngineComponents(controllerPos, axis, List.copyOf(cylinders), placement.status(), flywheelPlacement,
-			flywheelPos, flywheel, carburetorPos, carburetor, oilSumpPos, oilSump, loaded);
+			flywheelPos, flywheel, carburetorPos, carburetor, oilSumpPos, oilSump,
+			findRadiator(level, controllerPos, lastSection, axis), loaded);
 	}
 
 	/**
@@ -424,7 +429,7 @@ public record EngineComponents(BlockPos controllerPos, Axis axis,
 			// Nothing about this "engine" was verified against a world, so the honest
 			// status is the one that says exactly that - and it is fail-closed, which a
 			// bare COMPLETE would not have been.
-			EngineAssemblyStatus.INCOMPLETE_CHUNKS, FlywheelPlacement.NONE, null, null, null, null, null, null, false);
+			EngineAssemblyStatus.INCOMPLETE_CHUNKS, FlywheelPlacement.NONE, null, null, null, null, null, null, null, false);
 	}
 
 	/**
@@ -456,6 +461,37 @@ public record EngineComponents(BlockPos controllerPos, Axis axis,
 		return FlywheelAttachment.NONE;
 	}
 
+	/**
+	 * The radiator cooling this engine, if there is one.
+	 *
+	 * <p>Level with the cylinders, in front of either end one, its back to it - and
+	 * not above the flywheel: the fan is driven off the free end of the engine. With
+	 * no flywheel to say which end is free, either will do, the negative one first.
+	 *
+	 * <p>Optional, so a chunk that is not loaded means "none" rather than holding the
+	 * engine up the way a missing mechanical part does.
+	 */
+	@Nullable
+	private static RadiatorBlockEntity findRadiator(Level level, BlockPos firstSection, BlockPos lastSection,
+		Axis axis) {
+		for (AxisDirection side : new AxisDirection[] { AxisDirection.NEGATIVE, AxisDirection.POSITIVE }) {
+			Direction outwards = Direction.get(side, axis);
+			BlockPos beyond = (side == AxisDirection.NEGATIVE ? firstSection : lastSection).relative(outwards);
+			RadiatorBlockEntity radiator = blockEntity(level, cylinderPos(beyond), RadiatorBlockEntity.class);
+			if (radiator != null && radiator.getBlockState()
+				.getValue(RadiatorBlock.FACING) == outwards && !isFlywheelOn(level, beyond, axis))
+				return radiator;
+		}
+		return null;
+	}
+
+	/** Whether there is a Cylinder at this position belonging to an engine that runs along {@code axis}. */
+	public static boolean isCylinderOn(LevelReader level, BlockPos pos, Axis axis) {
+		BlockState state = level.getBlockState(pos);
+		return state.getBlock() instanceof CylinderBlock && state.getValue(CylinderBlock.AXIS)
+			.axis() == axis;
+	}
+
 	/** Whether the given position holds a Crankshaft section lined up with the axis. */
 	public static boolean isCrankshaftOn(Level level, BlockPos pos, Axis axis) {
 		if (!level.isLoaded(pos))
@@ -467,7 +503,7 @@ public record EngineComponents(BlockPos controllerPos, Axis axis,
 	}
 
 	/** Whether the given position holds a Flywheel lined up with the crank axis. */
-	private static boolean isFlywheelOn(Level level, BlockPos pos, Axis axis) {
+	public static boolean isFlywheelOn(Level level, BlockPos pos, Axis axis) {
 		if (!level.isLoaded(pos))
 			return false;
 		BlockState state = level.getBlockState(pos);

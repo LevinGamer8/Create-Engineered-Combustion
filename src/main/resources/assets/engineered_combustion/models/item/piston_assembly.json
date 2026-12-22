@@ -2442,5 +2442,25 @@
       },
       "shade": true
     }
+  ],
+  "overrides": [
+    {
+      "predicate": {
+        "engineered_combustion:wear": 1.0
+      },
+      "model": "engineered_combustion:item/piston_assembly_used"
+    },
+    {
+      "predicate": {
+        "engineered_combustion:wear": 2.0
+      },
+      "model": "engineered_combustion:item/piston_assembly_worn"
+    },
+    {
+      "predicate": {
+        "engineered_combustion:wear": 3.0
+      },
+      "model": "engineered_combustion:item/piston_assembly_critical"
+    }
   ]
 }

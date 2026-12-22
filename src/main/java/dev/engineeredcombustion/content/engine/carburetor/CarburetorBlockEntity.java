@@ -8,7 +8,9 @@ import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour
 import com.simibubi.create.foundation.blockEntity.behaviour.ValueBoxTransform;
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour;
 
+import dev.engineeredcombustion.content.engine.EngineComponents;
 import dev.engineeredcombustion.content.engine.EngineTuning;
+import dev.engineeredcombustion.content.engine.crankshaft.CrankshaftBlockEntity;
 import dev.engineeredcombustion.content.fuel.EngineFuel;
 import dev.engineeredcombustion.foundation.ECLang;
 import dev.engineeredcombustion.registry.ECBlockEntityTypes;
@@ -203,6 +205,24 @@ public class CarburetorBlockEntity extends SmartBlockEntity implements IHaveGogg
 	}
 
 	// --- air filter ----------------------------------------------------------
+
+	/**
+	 * The throttle the engine is really being given: Redstone's, when a Control
+	 * Module is in charge of it, and the hand-set one otherwise. What the lever on
+	 * the carburetor shows.
+	 */
+	public float getEffectiveThrottle() {
+		if (level != null && level.getBlockEntity(
+			EngineComponents.crankshaftPosFromCarburetor(worldPosition)) instanceof CrankshaftBlockEntity crankshaft) {
+			// Asked every frame, so the engine is only resolved when Redstone is
+			// actually in charge.
+			if (crankshaft.getControlMode()
+				.controlsThrottle())
+				return crankshaft.resolveControlState()
+					.throttle();
+		}
+		return getThrottle();
+	}
 
 	public boolean hasAirFilter() {
 		return airFilterInstalled;

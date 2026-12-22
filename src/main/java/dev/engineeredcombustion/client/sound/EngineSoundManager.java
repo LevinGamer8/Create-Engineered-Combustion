@@ -5,6 +5,7 @@ import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
 
+import dev.engineeredcombustion.content.engine.CombustionAudio;
 import dev.engineeredcombustion.content.engine.EngineState;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -55,6 +56,9 @@ public class EngineSoundManager {
 	 */
 	private static WeakReference<ClientLevel> boundLevel = new WeakReference<>(null);
 
+	private static final int SWEEP_INTERVAL_TICKS = 100;
+	private static long lastSweep;
+
 	private EngineSoundManager() {
 	}
 
@@ -62,15 +66,35 @@ public class EngineSoundManager {
 	 * Makes sure this engine has the layers its state calls for, and no more than
 	 * one of each. Call once per client tick from the engine that owns the position.
 	 */
-	public static void tick(ClientLevel level, BlockPos pos, EngineState engine, float eventRateHz) {
+	public static void tick(ClientLevel level, BlockPos pos, EngineState engine, CombustionAudio audio) {
 		rebindIfLevelChanged(level);
+		sweep(level.getGameTime());
 
 		EnumMap<EngineSoundLayer, EngineLoopSound> layers = ACTIVE.get(pos);
 		for (EngineSoundLayer layer : EngineSoundLayer.values())
-			layers = tickLayer(level, pos, layers, layer, engine, eventRateHz);
+			layers = tickLayer(level, pos, layers, layer, engine, audio);
 
 		if (layers != null && layers.isEmpty())
 			ACTIVE.remove(pos);
+	}
+
+	/**
+	 * Drops the entries of engines that are no longer there.
+	 *
+	 * <p>The loops themselves need no help: each notices that its crankshaft is gone
+	 * and fades out. But an engine that has been taken apart never ticks again, so
+	 * nothing would ever come back for its entry.
+	 */
+	private static void sweep(long gameTime) {
+		if (Math.abs(gameTime - lastSweep) < SWEEP_INTERVAL_TICKS)
+			return;
+		lastSweep = gameTime;
+		ACTIVE.values()
+			.removeIf(layers -> {
+				layers.values()
+					.removeIf(EngineLoopSound::isStopped);
+				return layers.isEmpty();
+			});
 	}
 
 	/**
@@ -80,7 +104,7 @@ public class EngineSoundManager {
 	 */
 	private static EnumMap<EngineSoundLayer, EngineLoopSound> tickLayer(ClientLevel level, BlockPos pos,
 		EnumMap<EngineSoundLayer, EngineLoopSound> layers, EngineSoundLayer layer, EngineState engine,
-		float eventRateHz) {
+		CombustionAudio audio) {
 		EngineLoopSound current = layers == null ? null : layers.get(layer);
 
 		// Aged from here, not from the instance's own tick: an instance Minecraft
@@ -96,7 +120,7 @@ public class EngineSoundManager {
 			}
 		}
 
-		boolean wanted = layer.volumeFor(engine, eventRateHz) > 0.0F;
+		boolean wanted = layer.isWanted(engine, audio);
 
 		if (current != null) {
 			if (!wanted) {
@@ -115,7 +139,7 @@ public class EngineSoundManager {
 			return layers;
 
 		EngineLoopSound started = new EngineLoopSound(layer, level, pos,
-			layer.pitchFor(engine, eventRateHz, level.getGameTime()));
+			layer.pitchFor(engine, audio, level.getGameTime()));
 		if (layers == null) {
 			layers = new EnumMap<>(EngineSoundLayer.class);
 			ACTIVE.put(pos.immutable(), layers);

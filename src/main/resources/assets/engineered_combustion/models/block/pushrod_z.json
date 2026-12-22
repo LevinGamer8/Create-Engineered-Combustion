@@ -1,0 +1,201 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "engineered_combustion:block/journal",
+    "steel": "engineered_combustion:block/journal",
+    "brass": "engineered_combustion:block/brass",
+    "web": "engineered_combustion:block/crank_web",
+    "hot": "engineered_combustion:block/exhaust_steel"
+  },
+  "elements": [
+    {
+      "from": [
+        15.95,
+        -10.7,
+        7.05
+      ],
+      "to": [
+        17.85,
+        -9.3,
+        8.95
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            14.1,
+            14.6,
+            16,
+            16
+          ],
+          "texture": "#steel"
+        },
+        "east": {
+          "uv": [
+            7.05,
+            14.6,
+            8.95,
+            16
+          ],
+          "texture": "#steel"
+        },
+        "south": {
+          "uv": [
+            14.1,
+            14.6,
+            16,
+            16
+          ],
+          "texture": "#steel"
+        },
+        "west": {
+          "uv": [
+            7.05,
+            14.6,
+            8.95,
+            16
+          ],
+          "texture": "#steel"
+        },
+        "up": {
+          "uv": [
+            14.1,
+            7.05,
+            16,
+            8.95
+          ],
+          "texture": "#steel"
+        },
+        "down": {
+          "uv": [
+            14.1,
+            7.05,
+            16,
+            8.95
+          ],
+          "texture": "#steel"
+        }
+      },
+      "shade": true
+    },
+    {
+      "from": [
+        16.45,
+        -9.3,
+        7.55
+      ],
+      "to": [
+        17.35,
+        18.8,
+        8.45
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            15.1,
+            0,
+            16,
+            16
+          ],
+          "texture": "#steel"
+        },
+        "east": {
+          "uv": [
+            7.55,
+            0,
+            8.45,
+            16
+          ],
+          "texture": "#steel"
+        },
+        "south": {
+          "uv": [
+            15.1,
+            0,
+            16,
+            16
+          ],
+          "texture": "#steel"
+        },
+        "west": {
+          "uv": [
+            7.55,
+            0,
+            8.45,
+            16
+          ],
+          "texture": "#steel"
+        }
+      },
+      "shade": true
+    },
+    {
+      "from": [
+        16.15,
+        18.45,
+        7.25
+      ],
+      "to": [
+        17.65,
+        19.05,
+        8.75
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            14.5,
+            0,
+            16,
+            0.6
+          ],
+          "texture": "#steel"
+        },
+        "east": {
+          "uv": [
+            7.25,
+            0,
+            8.75,
+            0.6
+          ],
+          "texture": "#steel"
+        },
+        "south": {
+          "uv": [
+            14.5,
+            0,
+            16,
+            0.6
+          ],
+          "texture": "#steel"
+        },
+        "west": {
+          "uv": [
+            7.25,
+            0,
+            8.75,
+            0.6
+          ],
+          "texture": "#steel"
+        },
+        "up": {
+          "uv": [
+            14.5,
+            7.25,
+            16,
+            8.75
+          ],
+          "texture": "#steel"
+        },
+        "down": {
+          "uv": [
+            14.5,
+            7.25,
+            16,
+            8.75
+          ],
+          "texture": "#steel"
+        }
+      },
+      "shade": true
+    }
+  ]
+}

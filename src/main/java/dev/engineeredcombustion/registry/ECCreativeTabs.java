@@ -28,10 +28,15 @@ public class ECCreativeTabs {
 				output.accept(ECItems.CYLINDER.get());
 				output.accept(ECItems.PISTON_ASSEMBLY.get());
 				output.accept(ECItems.SPARK_PLUG.get());
+				// Beside the parts it drives rather than beside the Crankshaft it bolts
+				// to: the player meets the Camshaft as the thing that makes the cylinders
+				// breathe, which is the order the Ponder teaches it in.
+				output.accept(ECItems.CAMSHAFT.get());
 				output.accept(ECItems.FLYWHEEL.get());
 				output.accept(ECItems.CARBURETOR.get());
 				output.accept(ECItems.AIR_FILTER.get());
 				output.accept(ECItems.OIL_SUMP.get());
+				output.accept(ECItems.RADIATOR.get());
 				output.accept(ECItems.REDSTONE_CONTROL_MODULE.get());
 				output.accept(ECItems.OIL_SHALE.get());
 				output.accept(ECItems.CRUSHED_OIL_SHALE.get());

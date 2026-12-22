@@ -1,0 +1,32 @@
+{
+  "display": {
+    "icon": {
+      "id": "minecraft:magma_cream"
+    },
+    "title": {
+      "translate": "advancements.engineered_combustion.boiling_over.title"
+    },
+    "description": {
+      "translate": "advancements.engineered_combustion.boiling_over.description"
+    },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": false,
+    "hidden": true
+  },
+  "criteria": {
+    "event": {
+      "trigger": "engineered_combustion:engine_event",
+      "conditions": {
+        "event": "abuse_state",
+        "abuse_kind": "overheated"
+      }
+    }
+  },
+  "parent": "engineered_combustion:keep_a_cool_head",
+  "requirements": [
+    [
+      "event"
+    ]
+  ]
+}

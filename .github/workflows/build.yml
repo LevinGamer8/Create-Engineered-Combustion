@@ -51,6 +51,11 @@ jobs:
       - name: Validate generated models
         run: ./gradlew --no-daemon checkModels
 
+      # Advancements, Ponder scenes, structures and translations. Needs no
+      # Maven host either, for the same reason: none of it is compiled.
+      - name: Validate the player-visible surface
+        run: ./gradlew --no-daemon validateUx
+
       # Generated assets are produced by the scripts in tools/ and must never be
       # hand-edited, so the committed output has to match what the generators
       # produce right now. A non-empty diff here means either that someone edited
@@ -69,11 +74,20 @@ jobs:
       # whenever the runner image changed its audio libraries, which is exactly
       # the kind of red build that teaches people to ignore CI. Sound changes are
       # reviewed by listening to them.
+      #
+      # tools/generate_hd_textures.py (the realistic resource packs and the wear
+      # stages) is not run here either: numpy's FFT may round a last bit
+      # differently on another build, and one bit changes a texel. Its output is
+      # still covered by checkModels, which fails if a pack lacks a sprite.
       - name: Generated assets are up to date
         run: |
           python3 tools/generate_engine_models.py
           python3 tools/generate_engine_textures.py
           python3 tools/generate_survival_data.py
+          python3 tools/generate_advancements.py
+          python3 tools/generate_ponder_structures.py
+          python3 tools/generate_ponder_lang.py
+          python3 tools/generate_ui_lang.py
           if ! git diff --quiet; then
             echo "::error::Generated assets are stale. Re-run the generators in tools/ and commit the result."
             git --no-pager diff --stat
@@ -120,6 +134,12 @@ jobs:
       # them again against the real build. python3 is present on ubuntu-latest.
       - name: Build and check
         run: ./gradlew --no-daemon build check
+
+      # The engine as blocks on a real, headless server: starting in every layout,
+      # load, reloading, dismantling, cooling. Also the one thing that notices when
+      # the mod does not load on a dedicated server at all.
+      - name: In-game tests
+        run: ./gradlew --no-daemon runGameTestServer
 
       - name: Upload the mod JAR
         uses: actions/upload-artifact@v7

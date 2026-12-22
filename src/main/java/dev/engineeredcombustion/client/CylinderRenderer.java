@@ -55,11 +55,18 @@ public class CylinderRenderer implements BlockEntityRenderer<CylinderBlockEntity
 		BlockState state = be.getBlockState();
 		VertexConsumer vertices = buffer.getBuffer(RenderType.solid());
 
+		// Which way the engine runs decides both of the models below. The Cylinder's
+		// own baked model is turned with it by the blockstate, and a partial model
+		// is not - so the plug is picked here, and the rod's swing plane is picked
+		// from the same answer further down.
+		Axis axis = be.getEngineAxisForRender();
+
 		// Independent of the piston: a head can have a plug in it with nothing in
 		// the bore, and a bore can have a piston in it with no plug in the head.
 		// Both are real states a player can build, and both have to draw correctly.
 		if (be.hasSparkPlug())
-			CachedBuffers.partial(ECPartialModels.SPARK_PLUG, state)
+			CachedBuffers.partial(axis == Axis.X ? ECPartialModels.SPARK_PLUG_X : ECPartialModels.SPARK_PLUG_Z,
+				state)
 				.light(light)
 				.renderInto(ms, vertices);
 
@@ -71,15 +78,18 @@ public class CylinderRenderer implements BlockEntityRenderer<CylinderBlockEntity
 		// the piston and the rod together and they cannot come apart.
 		float lift = (CrankMath.wristPinHeight(crankAngle) - CrankMath.WRIST_PIN_MODEL_HEIGHT) / 16.0F;
 
-		CachedBuffers.partial(ECPartialModels.PISTON, state)
+		// Piston wear is the piston's and the rod's: both come out of the bore as
+		// one Piston Assembly, so both age together.
+		int look = WearLook.of(be.getPistonWear()).ordinal();
+
+		CachedBuffers.partial(ECPartialModels.PISTON[look], state)
 			.translate(0, lift, 0)
 			.light(light)
 			.renderInto(ms, vertices);
 
 		// The rod swings in the plane containing the cylinder and perpendicular
 		// to the crankshaft, so which way it leans depends on the engine's axis.
-		Axis axis = be.getEngineAxisForRender();
-		PartialModel rod = axis == Axis.X ? ECPartialModels.CONNECTING_ROD_X : ECPartialModels.CONNECTING_ROD_Z;
+		PartialModel rod = (axis == Axis.X ? ECPartialModels.CONNECTING_ROD_X : ECPartialModels.CONNECTING_ROD_Z)[look];
 
 		CachedBuffers.partial(rod, state)
 			.translate(0, lift, 0)
@@ -87,7 +97,66 @@ public class CylinderRenderer implements BlockEntityRenderer<CylinderBlockEntity
 			.light(light)
 			.renderInto(ms, vertices);
 
+		renderValvetrain(be, state, axis, partialTicks, light, ms, vertices);
 		renderCombustionFlash(be, state, partialTicks, ms, buffer);
+	}
+
+	/**
+	 * This cylinder's two pushrods, rockers and valves, at the lift its own place in
+	 * the cycle gives them.
+	 *
+	 * <p><b>Drawn only when the engine has a Camshaft</b>, because without one there
+	 * is nothing to work them - and that absence is the diagnostic: bare tunnels and
+	 * a bare rocker shaft over a turning engine is exactly what an engine that will
+	 * never fire looks like.
+	 *
+	 * <p>Every position here is a function of the one cycle angle, through the same
+	 * {@code ValveTiming} and {@code CamshaftTiming} the simulation uses. So there is
+	 * no animation state, nothing to drift, and a valve is never open on a stroke the
+	 * server thinks is a compression.
+	 *
+	 * <p>The pushrod and the valve move in opposite directions on purpose: the rocker
+	 * is a lever, so a rod pushed <i>up</i> presses its valve <i>down</i>. Watching
+	 * that happen is the whole reason the pushrod design was chosen over an overhead
+	 * camshaft.
+	 */
+	private static void renderValvetrain(CylinderBlockEntity be, BlockState state, Axis axis, float partialTicks,
+		int light, PoseStack ms, VertexConsumer vertices) {
+		if (!be.hasCamshaft())
+			return;
+
+		float cycleAngle = be.getCycleAngleForRender(partialTicks);
+		boolean alongX = axis == Axis.X;
+		PartialModel pushrod = alongX ? ECPartialModels.PUSHROD_X : ECPartialModels.PUSHROD_Z;
+		PartialModel rocker = alongX ? ECPartialModels.ROCKER_X : ECPartialModels.ROCKER_Z;
+		PartialModel intakeValve = alongX ? ECPartialModels.INTAKE_VALVE_X : ECPartialModels.INTAKE_VALVE_Z;
+		PartialModel exhaustValve = alongX ? ECPartialModels.EXHAUST_VALVE_X : ECPartialModels.EXHAUST_VALVE_Z;
+		Direction rotationAxis = Direction.get(AxisDirection.POSITIVE, axis);
+
+		for (int index = 0; index < EngineValvetrain.VALVE_X.length; index++) {
+			float lift = EngineValvetrain.liftOf(index, cycleAngle);
+			float alongRun = EngineValvetrain.valveOffset(index);
+
+			CachedBuffers.partial(pushrod, state)
+				.translate(alongX ? alongRun : 0.0F, lift, alongX ? 0.0F : alongRun)
+				.light(light)
+				.renderInto(ms, vertices);
+
+			// Translate onto the rocker shaft, then swing about the block centre -
+			// the same order the camshaft uses, and for the same reason.
+			float offsetZ = EngineValvetrain.rockerOffsetZ();
+			CachedBuffers.partial(rocker, state)
+				.translate(alongX ? alongRun : EngineValvetrain.flankOffset(offsetZ), EngineValvetrain.rockerOffsetY(),
+					alongX ? offsetZ : alongRun)
+				.rotateCentered(-EngineValvetrain.rockerSwing(index, cycleAngle), rotationAxis)
+				.light(light)
+				.renderInto(ms, vertices);
+
+			CachedBuffers.partial(index == 0 ? intakeValve : exhaustValve, state)
+				.translate(alongX ? alongRun : 0.0F, -lift, alongX ? 0.0F : alongRun)
+				.light(light)
+				.renderInto(ms, vertices);
+		}
 	}
 
 	/**

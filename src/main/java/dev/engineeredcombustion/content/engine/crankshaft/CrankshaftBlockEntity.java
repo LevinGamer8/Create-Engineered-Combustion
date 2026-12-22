@@ -4,7 +4,6 @@ import java.util.List;
 
 import org.jetbrains.annotations.Nullable;
 
-import com.simibubi.create.content.equipment.goggles.GogglesItem;
 import com.simibubi.create.content.kinetics.base.IRotate.StressImpact;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
@@ -12,10 +11,15 @@ import com.simibubi.create.foundation.blockEntity.behaviour.CenteredSideValueBox
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollOptionBehaviour;
 import com.simibubi.create.infrastructure.config.AllConfigs;
 
+import dev.engineeredcombustion.advancement.EngineInteractionMemory;
+import dev.engineeredcombustion.client.ClientViewer;
 import dev.engineeredcombustion.client.sound.EngineSoundManager;
 import dev.engineeredcombustion.content.engine.CombustionAudio;
 import dev.engineeredcombustion.content.engine.EngineAssemblyStatus;
 import dev.engineeredcombustion.content.engine.EngineComponents;
+import dev.engineeredcombustion.content.engine.EngineEventRecord;
+import dev.engineeredcombustion.content.engine.EngineEventTracker;
+import dev.engineeredcombustion.content.engine.EngineFlowEffects;
 import dev.engineeredcombustion.content.engine.EngineInputs;
 import dev.engineeredcombustion.content.engine.EnginePhase;
 import dev.engineeredcombustion.content.engine.EngineState;
@@ -30,19 +34,29 @@ import dev.engineeredcombustion.content.engine.WearCondition;
 import dev.engineeredcombustion.content.engine.carburetor.CarburetorBlockEntity;
 import dev.engineeredcombustion.content.engine.control.ControlMode;
 import dev.engineeredcombustion.content.engine.control.EngineControlState;
+import dev.engineeredcombustion.content.engine.cooling.RadiatorBlockEntity;
 import dev.engineeredcombustion.content.engine.cylinder.CylinderBlockEntity;
 import dev.engineeredcombustion.content.engine.flywheel.EngineFlywheelBlockEntity;
+import dev.engineeredcombustion.content.engine.fourstroke.EngineSchema;
+import dev.engineeredcombustion.content.engine.fourstroke.FourStrokeCycle;
+import dev.engineeredcombustion.content.engine.fourstroke.FourStrokePhase;
 import dev.engineeredcombustion.content.engine.sump.OilSumpBlockEntity;
+import dev.engineeredcombustion.content.engine.thermal.CoolantSupply;
+import dev.engineeredcombustion.content.engine.thermal.ThermalMath;
+import dev.engineeredcombustion.content.engine.thermal.ThermalState;
+import dev.engineeredcombustion.content.engine.thermal.ThermalTuning;
 import dev.engineeredcombustion.foundation.ECLang;
+import dev.engineeredcombustion.foundation.EngineCasting;
 import dev.engineeredcombustion.foundation.EngineConditionText;
-import dev.engineeredcombustion.network.EngineCombustionEventsPayload;
+import dev.engineeredcombustion.foundation.EngineThermalText;
+import dev.engineeredcombustion.network.EngineTickPayload;
 import dev.engineeredcombustion.registry.ECBlockEntityTypes;
+import dev.engineeredcombustion.registry.ECCriteriaTriggers;
 import dev.engineeredcombustion.registry.ECDataComponents;
 import dev.engineeredcombustion.registry.ECItems;
 import dev.engineeredcombustion.registry.ECSounds;
 import net.createmod.catnip.lang.LangBuilder;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -54,6 +68,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -152,9 +167,21 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	 * chamber. Must match {@code SPARK_PLUG_ELECTRODE} in
 	 * {@code tools/generate_engine_models.py} - it is the point that model leaves
 	 * the gap at, and a spark that misses it would be worse than no spark at all.
+	 *
+	 * <p>Authored for an engine running along X, like the model. On a Z engine the
+	 * Cylinder's baked model and its Spark Plug are both turned a quarter turn, so
+	 * this point has to turn with them - see {@link #sparkPlugGap}.
 	 */
 	private static final Vec3 SPARK_PLUG_ELECTRODE = new Vec3(11.90D / 16.0D, 13.79D / 16.0D, 8.0D / 16.0D);
 
+	/**
+	 * The version-1 crank angle, in {@code [0, 360)}. <b>Read only.</b>
+	 *
+	 * <p>No longer written: since Milestone 15B the authoritative position is the
+	 * cycle index and cycle angle, and the physical crank angle is a fold of them.
+	 * Writing it as well would put one fact on disk twice, which is how the copies come
+	 * back disagreeing. The key survives so a version-1 world can still be migrated.
+	 */
 	private static final String KEY_CRANK_ANGLE = "CrankAngle";
 	private static final String KEY_PHASE = "Phase";
 	private static final String KEY_SIMULATED_RPM = "SimulatedRpm";
@@ -182,7 +209,45 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	private static final String KEY_CAPACITY_FACTOR = "CapacityFactor";
 	private static final String KEY_ENGINE_BEARING_WEAR = "EngineBearingWear";
 
+	/**
+	 * The engine state schema this tag was written by.
+	 *
+	 * <p>Explicit rather than inferred from a missing key: "the cycle index is absent,
+	 * so this must be a 360-degree save" works exactly once, and by the migration after
+	 * this one it is ambiguous. An absent tag reads 0, which {@code EngineSchema} maps
+	 * to version 1 - the saves written before versioning existed.
+	 */
+	private static final String KEY_SCHEMA_VERSION = "EngineVersion";
+
+	private static final String KEY_CYCLE_INDEX = "CycleIndex";
+	private static final String KEY_CYCLE_ANGLE = "CycleAngle";
+	private static final String KEY_ARMED = "ArmedCylinders";
+	private static final String KEY_LAST_FIRED = "LastFiredCycle";
+	private static final String KEY_CAMSHAFT = "Camshaft";
+	/** Absent from a save older than Milestone 16, which means "as warm as the air". */
+	private static final String KEY_TEMPERATURE = "Temperature";
+	/** Game time of the save, so that an engine cools while its chunk is unloaded. */
+	private static final String KEY_SAVED_AT = "SavedAt";
+
+	/** How often the climate is looked up. Biomes do not move; engines hardly do. */
+	private static final int AMBIENT_INTERVAL = 200;
+
 	private final EngineState engine = new EngineState();
+
+	/**
+	 * What this engine has been seen to do, so that advancements can be awarded for
+	 * transitions rather than for states.
+	 *
+	 * <p>Deliberately NOT persisted. A tracker that has never seen this engine
+	 * primes itself to whatever the world was already in the middle of and reports
+	 * none of it, which is precisely what stops a chunk load from re-awarding
+	 * "It Really Started!" to whoever walked past - see {@link EngineEventTracker}.
+	 * Saving it would have been the bug.
+	 */
+	private final EngineEventTracker eventTracker = new EngineEventTracker();
+
+	/** Who was last messing with this engine. See {@link EngineInteractionMemory}. */
+	private final EngineInteractionMemory interactions = new EngineInteractionMemory();
 
 	/**
 	 * Picks how many firing cycles a start attempt needs. Lives on the block
@@ -228,6 +293,21 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	private boolean controlModuleInstalled;
 
 	/**
+	 * Whether <i>this section</i> carries the engine's one Camshaft.
+	 *
+	 * <p>Local flag, engine-wide read - exactly the Redstone Control Module's model,
+	 * and for the same reason. "Does this engine have a Camshaft" resolves through the
+	 * controller; "should this block drop one" reads this field. An engine-wide answer
+	 * in the drop path would have every section of an inline-4 drop a Camshaft the
+	 * player only ever crafted one of.
+	 *
+	 * <p>Controller handover <b>moves</b> it rather than copying it - see
+	 * {@link #migrateControllerConfigurationTo} - so the count of installed flags plus
+	 * loose item stacks is invariant across every structural change there is.
+	 */
+	private boolean camshaftInstalled;
+
+	/**
 	 * Turns this engine's combustion events into sound, and measures how often they
 	 * are arriving.
 	 *
@@ -238,6 +318,13 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	 * client.
 	 */
 	private final CombustionAudio combustionAudio = new CombustionAudio();
+
+	/**
+	 * The exhaust puffs and the goggles' flow traces, driven from the same
+	 * combustion bits as the sound. Dist-neutral for the same reason
+	 * {@link #combustionAudio} is.
+	 */
+	private final EngineFlowEffects flowEffects = new EngineFlowEffects();
 
 	/**
 	 * What redstone at this engine is allowed to do. Only consulted while a
@@ -275,6 +362,16 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	private EngineFlywheelBlockEntity cachedFlywheel;
 
 	private int resyncCountdown = RESYNC_INTERVAL;
+
+	/**
+	 * Ticks until this engine states where it is in its cycle, whether or not
+	 * anything fired.
+	 *
+	 * <p>Reset by every send, including one carrying real events, so a firing engine
+	 * is anchored by its own bangs and never pays for a second packet - see
+	 * {@link #dispatchCombustionEvents}.
+	 */
+	private int phaseAnchorCountdown = EngineTuning.PHASE_ANCHOR_INTERVAL_TICKS;
 
 	/**
 	 * Set when this engine's state came off disk, and cleared by the first server
@@ -362,12 +459,32 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	private boolean assemblySuspended;
 
 	/**
+	 * Whether this section has ever stood as a controller, and so holds settings a
+	 * player could have made. A crankcase just placed against an engine has not: its
+	 * switch and its mode are factory defaults, and handing those over would reset the
+	 * engine it was added to. Not saved - a loaded controller finds its place, and sets
+	 * this, before anything around it can change.
+	 */
+	private boolean hasBeenController;
+
+	/**
 	 * Which cylinders have a Spark Plug, as a bitmask. Controller-only state, kept
 	 * here purely so it can be synchronised: the client's overlays and its
 	 * per-cylinder spark effects need it, and the Cylinder block entities that own
 	 * the truth may be blocks the client has not been told about yet.
 	 */
 	private int sparkPlugMask;
+
+	/**
+	 * Whether this section has already brought its own cosmetic block states, and
+	 * those of the components stacked on it, in line with the engine around it.
+	 *
+	 * <p>Deliberately NOT saved. It asks "has this been done since the block
+	 * entity loaded", and the honest answer after a restart is no - which is the
+	 * whole point, because the thing being repaired is an engine saved by a version
+	 * that did not have the casting it is now missing.
+	 */
+	private boolean castingsKnitted;
 
 	/**
 	 * <b>This section's own</b> bearing wear, {@code [0, 1]}.
@@ -449,6 +566,39 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		}
 	};
 
+	/** Lets {@link EngineState} draw coolant without ever learning what a radiator is. */
+	private final CoolantSupply coolantSupply = new CoolantSupply() {
+
+		@Override
+		public boolean installed() {
+			return engineComponents().radiator() != null;
+		}
+
+		@Override
+		public float fill() {
+			RadiatorBlockEntity radiator = engineComponents().radiator();
+			return radiator == null ? 0.0F : radiator.getFill();
+		}
+
+		@Override
+		public void lose(int millibuckets) {
+			RadiatorBlockEntity radiator = engineComponents().radiator();
+			if (radiator != null)
+				radiator.loseCoolant(millibuckets);
+		}
+	};
+
+	/** Temperature of the air here, and how long that answer is still good for. */
+	private float ambientCelsius;
+	private int ambientCountdown;
+
+	/** Game time this engine was last saved at, or -1 once that has been dealt with. */
+	private long savedAt = -1L;
+
+	/** Last temperature the client was told outside of the tick packet, in steps. */
+	private int syncedTemperatureStep = Integer.MIN_VALUE;
+	private int lastTemperatureSignal = -1;
+
 	public CrankshaftBlockEntity(BlockPos pos, BlockState state) {
 		super(ECBlockEntityTypes.CRANKSHAFT.get(), pos, state);
 	}
@@ -501,6 +651,11 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		if (level == null)
 			return;
 
+		if (!level.isClientSide && !castingsKnitted) {
+			castingsKnitted = true;
+			knitCastings();
+		}
+
 		// Where this section sits in its engine, re-derived from the world before
 		// anything is decided on the strength of it. On the client the same two
 		// numbers arrive synchronised.
@@ -535,6 +690,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			// started, whichever order the two happen in.
 			engine.updateClientVisuals();
 			tickEngineAudio();
+			tickFlowEffects();
 			return;
 		}
 
@@ -622,13 +778,13 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 
 		EngineInputs inputs = new EngineInputs(tickComponents.isMechanicallyValid(), control.ignitionEnabled(),
 			tickComponents.cylinderCount(), sparkPlugMask, control.throttle(), readLoadFactor(), speedLimit(),
-			tickComponents.resolveWear());
-		boolean generatedSpeedChanged = engine.tickSimulation(inputs, fuelSupply, oilSupply, random);
+			tickComponents.resolveWear(), camshaftInstalled, ambientCelsius());
+		boolean generatedSpeedChanged = engine.tickSimulation(inputs, fuelSupply, oilSupply, coolantSupply, random);
 
 		// Step 6 of the tick: the physics is done, so the work it represents can be
 		// charged to the parts that did it. Deliberately after tickSimulation and
 		// before anything downstream reads a condition.
-		accumulateWear(tickComponents, combustionEventsBeforeWear);
+		boolean wornThisTick = accumulateWear(tickComponents, combustionEventsBeforeWear);
 
 		// This tick is the engine's first since the world was loaded, and the
 		// simulation above has just re-derived everything from the world: whether the
@@ -673,11 +829,13 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		}
 
 		playTransitionSounds(phaseBefore);
+		updateTemperatureSignal();
 		updateIgnitionIndicator();
+		dispatchEngineEvents(tickComponents, wornThisTick);
 
 		// This tick's sparks and combustions, as one small packet rather than as a
 		// full block entity synchronisation per event - see
-		// EngineCombustionEventsPayload. The counters themselves are untouched and
+		// EngineTickPayload. The counters themselves are untouched and
 		// still persisted: they are the engine's own record of what happened, and the
 		// goggle diagnostics and the post-load comparison still read them. What they
 		// no longer do is force the whole engine onto the wire eight times a second.
@@ -705,7 +863,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			// the server's curve. Compared against the quantised value it was last told
 			// rather than against the live one, so real wear - a millionth per
 			// revolution - puts nothing at all on the wire between condition steps.
-			|| bearingWearMoved()) {
+			|| bearingWearMoved() || temperatureMovedAtRest()) {
 			syncAndRearmResync();
 		} else if (engine.getMechanicalRpm() != 0.0F && --resyncCountdown <= 0) {
 			syncAndRearmResync();
@@ -737,6 +895,62 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	 * driven from elsewhere" and is synchronised for the client.</li>
 	 * </ul>
 	 */
+	/**
+	 * What the air around this engine is like, for the temperature model.
+	 *
+	 * <p>The first call after a load also settles the time the engine spent unloaded:
+	 * one that was standing has cooled by that much. One that was running has not -
+	 * it was not running either while nobody simulated it, and resumes as it was.
+	 */
+	private float ambientCelsius() {
+		if (level == null)
+			return EngineInputs.ON_THE_BENCH;
+		if (--ambientCountdown <= 0) {
+			ambientCountdown = AMBIENT_INTERVAL;
+			ambientCelsius = ThermalMath.ambientForBiome(level.getBiome(worldPosition)
+				.value()
+				.getBaseTemperature(),
+				level.dimensionType()
+					.ultraWarm());
+		}
+		if (savedAt >= 0L) {
+			if (engine.getPhase() == EnginePhase.STOPPED)
+				engine.getThermal()
+					.coolStanding(level.getGameTime() - savedAt, ambientCelsius, cylinderCount);
+			savedAt = -1L;
+		}
+		return ambientCelsius;
+	}
+
+	private int temperatureStep() {
+		return Math.round(engine.getThermal()
+			.getCelsius() / ThermalTuning.SYNC_QUANTUM_C);
+	}
+
+	/**
+	 * Whether a standing engine has cooled enough for the client to hear about it.
+	 *
+	 * <p>A turning one tells it with every tick packet anyway, so this costs nothing
+	 * while an engine runs and a couple of dozen updates over a whole cool-down.
+	 */
+	private boolean temperatureMovedAtRest() {
+		return engine.getMechanicalRpm() == 0.0F && temperatureStep() != syncedTemperatureStep;
+	}
+
+	/** Refreshes comparators on the Cylinders when the figure they show changes, and only then. */
+	private void updateTemperatureSignal() {
+		int signal = ThermalMath.comparator(engine.getThermal()
+			.getCelsius());
+		if (signal == lastTemperatureSignal || level == null || tickComponents == null)
+			return;
+		lastTemperatureSignal = signal;
+		for (EngineComponents.Cylinder cylinder : tickComponents.cylinders())
+			if (cylinder.blockEntity() != null)
+				level.updateNeighbourForOutputSignal(cylinder.cylinderPos(), cylinder.blockEntity()
+					.getBlockState()
+					.getBlock());
+	}
+
 	private void tickRotation() {
 		float shaftSpeed = getSpeed();
 		boolean shaftDriven = shaftSpeed != 0.0F || isOverStressed();
@@ -866,11 +1080,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			controller.onEngineRemoved();
 			return;
 		}
-		engine.setPhase(EnginePhase.STOPPED);
-		engine.setSimulatedRpm(0.0F);
-		engine.setPublishedRpm(0.0F);
-		engine.setActivelyGenerating(false);
-		engine.setTicksSinceCombustion(-1);
+		engine.halt();
 		flywheelPos = null;
 		cachedFlywheel = null;
 		if (previousFlywheel != null && level != null && !level.isClientSide && level.isLoaded(previousFlywheel)
@@ -915,26 +1125,36 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		// engine suspends, keeping its stored layout and every player-set control, and
 		// re-derives once the chunks are back.
 		if (placement.status() == EngineAssemblyStatus.INCOMPLETE_CHUNKS) {
+			// Unless the world is still loading in. Suspending stops the engine, and an
+			// engine that was running when the world was saved must not be stopped by a
+			// neighbouring chunk arriving a tick late. tick() waits it out, bounded by
+			// the same allowance, and suspends properly if the chunk never comes.
+			if (needsPostLoadReconcile && isEngineController()
+				&& postLoadWaitTicks < EngineTuning.POST_LOAD_RECONCILE_WAIT_TICKS)
+				return;
 			setAssemblySuspended(true);
 			return;
 		}
 
 		boolean nowOversized = placement.oversized();
-		if (placement.index() == cylinderIndex && placement.count() == cylinderCount && nowOversized == oversized)
+		if (placement.index() == cylinderIndex && placement.count() == cylinderCount && nowOversized == oversized) {
+			hasBeenController |= cylinderIndex == 0;
 			return;
+		}
 
 		// A demotion from controller to follower is the one shape change that can
 		// silently take the player's controls away with it: they live on the block
 		// entity that runs the engine, and that is about to be a different block. Hand
 		// them over BEFORE this section stops being a controller, while it still is
 		// the one that owns them.
-		if (cylinderIndex == 0 && placement.index() > 0 && placement.isComplete())
+		if (hasBeenController && cylinderIndex == 0 && placement.index() > 0 && placement.isComplete())
 			migrateControllerConfigurationTo(placement.controllerPos());
 
 		boolean wasRunning = engine.getPhase() != EnginePhase.STOPPED || engine.getPublishedRpm() != 0.0F;
 		cylinderIndex = placement.index();
 		cylinderCount = placement.count();
 		oversized = nowOversized;
+		hasBeenController = cylinderIndex == 0;
 		engine.setLayout(cylinderCount, sparkPlugMask);
 
 		// The engine this block entity was simulating no longer exists in the shape
@@ -1049,9 +1269,12 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	 * <ul>
 	 * <li><b>the ignition switch position</b> - a switch the player turned off stays
 	 * off across a rebuild;</li>
-	 * <li><b>the Control Module</b>, as an ownership transfer rather than a copy: the
-	 * new controller has it and this one does not, so mining either section
-	 * afterwards drops exactly one module;</li>
+	 * <li><b>the Control Module and the Camshaft</b>, as ownership transfers rather
+	 * than copies: the new controller has them and this one does not, so mining either
+	 * section afterwards drops exactly one of each. Where <i>both</i> engines already
+	 * had one - two equipped engines pushed together - the duplicate is ejected as a
+	 * real item rather than stranded on a follower or destroyed. See
+	 * {@link #handOverOneOf};</li>
 	 * <li><b>the selected control mode</b>, through
 	 * {@code ScrollValueBehaviour#setValue} rather than by writing NBT behind the
 	 * behaviour's back - the behaviour holds the value, and a tag that disagreed
@@ -1081,17 +1304,33 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			return;
 
 		successor.manualIgnition = manualIgnition;
-		successor.controlModuleInstalled = controlModuleInstalled;
+		// Both engine-wide parts move by the same rule, through the same method, so
+		// there is one place a one-per-engine component can be got wrong rather than
+		// two that have to agree.
+		// The mode belongs to the module: one the successor already had keeps its own.
+		boolean modeMoves = !successor.controlModuleInstalled;
+		successor.controlModuleInstalled =
+			handOverOneOf(controlModuleInstalled, successor.controlModuleInstalled,
+				ECItems.REDSTONE_CONTROL_MODULE.get(), newControllerPos);
+		successor.camshaftInstalled = handOverOneOf(camshaftInstalled, successor.camshaftInstalled,
+			ECItems.CAMSHAFT.get(), newControllerPos);
+		// The same iron, under a new name.
+		if (engine.getThermal()
+			.isKnown())
+			successor.engine.getThermal()
+				.setCelsius(engine.getThermal()
+					.getCelsius());
 		// The behaviour owns this value, its persistence and its packet, so it is set
 		// through the behaviour. setValue also marks the successor changed and sends
 		// its data, which is what carries the new box to the client.
-		if (controlMode != null && successor.controlMode != null)
+		if (modeMoves && controlMode != null && successor.controlMode != null)
 			successor.controlMode.setValue(controlMode.getValue());
 
-		// One module, one owner. Clearing it here is what makes the transfer a move
-		// rather than a duplication, and it is what CrankshaftBlock#onRemove reads
-		// when it decides whether to drop the item.
+		// One of each, one owner. Clearing them here is what makes the transfers moves
+		// rather than duplications, and it is what CrankshaftBlock#onRemove reads when
+		// it decides whether to drop the items.
 		controlModuleInstalled = false;
+		camshaftInstalled = false;
 		// The follower has no controls left to be commanded through, and a stale
 		// number here would still be printed by the overlay.
 		redstoneSignal = 0;
@@ -1101,16 +1340,42 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	}
 
 	/**
+	 * Hands one engine-wide component to the engine's new controller, conserving it.
+	 *
+	 * <p>Three cases, and the third is the one this method exists for:
+	 * <ul>
+	 * <li>only the old controller had one - it moves;</li>
+	 * <li>only the new one had one - it stays where it is;</li>
+	 * <li><b>both had one</b> - two equipped engines have just been pushed together.
+	 * The successor keeps its own and the loser is <i>ejected as a real item</i>, next
+	 * to the section it is leaving.</li>
+	 * </ul>
+	 *
+	 * <p>That third case used to strand the loser's flag on a follower, where it was
+	 * conserved but invisible: the player got the part back only if they happened to
+	 * mine that particular block. Conservative, and poor - so it now comes out where
+	 * the player can see it. The ledger is unchanged either way, which is the property
+	 * that matters: one flag becomes one item, never zero and never two.
+	 *
+	 * @return whether the successor should hold the component afterwards
+	 */
+	private boolean handOverOneOf(boolean mine, boolean successors, net.minecraft.world.item.Item item,
+		BlockPos successorPos) {
+		if (!mine)
+			return successors;
+		if (!successors)
+			return true;
+		if (level != null)
+			Block.popResource(level, successorPos, new ItemStack(item));
+		return true;
+	}
+
+	/**
 	 * Brings this section's engine to a halt because its structure changed, and
 	 * makes sure Create hears about it.
 	 */
 	private void stopForRebuild() {
-		engine.setPhase(EnginePhase.STOPPED);
-		engine.setSimulatedRpm(0.0F);
-		engine.setActivelyGenerating(false);
-		engine.setTicksSinceCombustion(-1);
-		engine.setPublishedRpm(0.0F);
-		engine.requestGeneratedRepublish();
+		engine.halt();
 		// Whatever flywheel this section's old engine drove has to be told, or it
 		// would keep the network turning on a generated speed nobody will revise.
 		if (level != null && !level.isClientSide) {
@@ -1393,6 +1658,9 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	 * kind of confirmation and which does not accumulate in the chat log.
 	 */
 	public void toggleIgnitionFor(Player player) {
+		// Working the ignition is messing with the engine, so whatever it does over
+		// the next few seconds is this player's doing.
+		rememberInteraction(player);
 		boolean on = toggleManualIgnition();
 		playSound(SoundEvents.LEVER_CLICK, 0.4F, on ? 0.72F : 0.58F);
 		ECLang.translate("gui.ignition", ECLang.translate(on ? "gui.value.enabled" : "gui.value.disabled")
@@ -1400,6 +1668,66 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			.component())
 			.style(ChatFormatting.WHITE)
 			.sendStatus(player);
+		if (on)
+			reportStartBlocker(player);
+	}
+
+	/**
+	 * Says, once, why this engine is not going to start.
+	 *
+	 * <p>Sent only when a player has just switched the ignition ON and the engine
+	 * is not running - which is the exact moment someone is trying to start it and
+	 * wondering why nothing happened. Never from the tick, so there is no
+	 * possibility of it nagging.
+	 *
+	 * <h2>Only one line, and only true ones</h2>
+	 * The first blocker found wins, because a player fixes one thing at a time and
+	 * a list of four faults is a worse answer than the first one. And every line
+	 * here is a genuine blocker: <b>low or missing oil is deliberately absent</b>,
+	 * because the simulation really does let an engine run dry, and saying "Needs
+	 * Oil" would be the tutorial telling a lie the game does not back up. The
+	 * goggles carry that warning instead, where it belongs - as a danger rather
+	 * than as a refusal.
+	 *
+	 * <p>The last line is not a fault at all. An engine with everything it needs
+	 * still will not start on its own, and "crank it" is the single most useful
+	 * thing this method can say to somebody who has just built their first one.
+	 */
+	private void reportStartBlocker(Player player) {
+		if (engine.getPhase() == EnginePhase.RUNNING)
+			return;
+		EngineComponents components = engineComponents();
+		if (!components.isMechanicallyValid())
+			// The structure itself is wrong. The assembly status already has its own
+			// far more detailed readout, so this stays quiet rather than duplicating it.
+			return;
+
+		String key;
+		// The valvetrain comes first, and deliberately before the plugs: an engine with
+		// no Camshaft cannot draw a charge at all, so telling the player about a missing
+		// plug would send them to fix the second thing wrong with it.
+		if (!engineHasCamshaft())
+			key = "gui.start_no_camshaft";
+		else if (!components.hasSparkPlug())
+			key = "gui.start_no_spark_plug";
+		else if (!hasEveryPiston(components))
+			key = "gui.start_no_piston";
+		else if (components.carburetor() == null || !components.carburetor()
+			.holdsValidFuel())
+			key = "gui.start_no_gasoline";
+		else
+			key = "gui.start_needs_cranking";
+
+		ECLang.translate(key)
+			.style(key.equals("gui.start_needs_cranking") ? ChatFormatting.WHITE : ChatFormatting.RED)
+			.sendStatus(player);
+	}
+
+	private static boolean hasEveryPiston(EngineComponents components) {
+		for (EngineComponents.Cylinder cylinder : components.cylinders())
+			if (!cylinder.hasPiston())
+				return false;
+		return true;
 	}
 
 	public void setManualIgnition(boolean on) {
@@ -1451,6 +1779,63 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		// Whatever redstone was doing stops mattering this instant, and the stored
 		// signal has to go with it or the overlay would keep printing it.
 		redstoneSignal = 0;
+		setChanged();
+		sync();
+		return true;
+	}
+
+	// --- camshaft ------------------------------------------------------------
+	//
+	// One Camshaft per engine, installed through any Crankshaft section, owned by the
+	// controller and moved on handover. Exactly the Redstone Control Module's model -
+	// see hasControlModule/installControlModule above - because it is exactly the same
+	// problem, and two engine-wide parts that behaved differently would be two chances
+	// to get item conservation wrong.
+
+	/** Whether <i>this section</i> carries the Camshaft. What the drop path reads. */
+	public boolean hasCamshaft() {
+		return camshaftInstalled;
+	}
+
+	/**
+	 * Whether the engine this section belongs to has a Camshaft, wherever it is
+	 * installed. What the simulation, the diagnostics and the renderers read.
+	 */
+	public boolean engineHasCamshaft() {
+		return getEngineController().camshaftInstalled;
+	}
+
+	/**
+	 * Fits the engine's Camshaft.
+	 *
+	 * @return false when the engine already has one
+	 */
+	public boolean installCamshaft() {
+		CrankshaftBlockEntity controller = getEngineController();
+		if (controller != this)
+			// One engine, one camshaft: it always goes into the section that runs the
+			// engine, wherever the player clicked.
+			return controller.installCamshaft();
+		if (camshaftInstalled)
+			return false;
+		camshaftInstalled = true;
+		setChanged();
+		sync();
+		return true;
+	}
+
+	/**
+	 * Takes the Camshaft back out.
+	 *
+	 * @return false when there was nothing to remove
+	 */
+	public boolean removeCamshaft() {
+		CrankshaftBlockEntity controller = getEngineController();
+		if (controller != this)
+			return controller.removeCamshaft();
+		if (!camshaftInstalled)
+			return false;
+		camshaftInstalled = false;
 		setChanged();
 		sync();
 		return true;
@@ -1530,8 +1915,26 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			if (engine.getCombustionEventId(cylinder) != combustionEventsBefore[cylinder])
 				combustionMask |= 1 << cylinder;
 		}
-		if ((sparkMask | combustionMask) == 0)
+		boolean events = (sparkMask | combustionMask) != 0;
+
+		// THE PHASE ANCHOR, and why it is not sent every tick.
+		//
+		// A running engine anchors on every bang it makes, because the packet was
+		// going anyway - so an inline-4 at full throttle corrects its clients four
+		// times a revolution for nothing. What has no bangs is an engine being MOTORED
+		// by another Create source, and that is exactly the case where the client's own
+		// integration can quietly walk a whole revolution out of phase and draw a
+		// convincing engine with its valves on the wrong stroke. Those get an anchor on
+		// a timer instead, and only while the crank is actually turning: a stopped
+		// engine cannot drift.
+		//
+		// The countdown is reset by ANY send, so a firing engine never also pays for a
+		// timed one.
+		boolean turning = engine.getMechanicalRpm() != 0.0F;
+		boolean anchorDue = turning && --phaseAnchorCountdown <= 0;
+		if (!events && !anchorDue)
 			return;
+		phaseAnchorCountdown = EngineTuning.PHASE_ANCHOR_INTERVAL_TICKS;
 
 		// Every cylinder that did anything this tick, in one packet. An inline-4 at
 		// full throttle therefore costs exactly what an inline-1 does: at most one
@@ -1541,7 +1944,9 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		// entity that owns the engine and the position the payload names, so it is
 		// also the chunk a client must have in order to resolve the engine at all.
 		PacketDistributor.sendToPlayersTrackingChunk(serverLevel, new ChunkPos(worldPosition),
-			new EngineCombustionEventsPayload(worldPosition, (byte) sparkMask, (byte) combustionMask));
+			new EngineTickPayload(worldPosition, (byte) sparkMask, (byte) combustionMask,
+				engine.getCycleAngleDegrees(), (byte) engine.getArmedMask(),
+				EngineTickPayload.Condition.of(engine)));
 	}
 
 	/**
@@ -1586,7 +1991,9 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 				emitSpark(cylinderPos);
 			if (burned) {
 				engine.triggerCombustionFlash(cylinder);
-				combustionAudio.onCombustion(level, cylinderPos, engine);
+				combustionAudio.onCombustion(level, cylinderPos, engine, cylinder,
+					level.getBlockEntity(cylinderPos) instanceof CylinderBlockEntity bore ? bore.getPistonWear() : 0.0F);
+				flowEffects.onCombustion(cylinder);
 			}
 		}
 	}
@@ -1595,6 +2002,31 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	private BlockPos cylinderPosition(int cylinder) {
 		return EngineComponents.cylinderPos(
 			worldPosition.relative(Direction.get(Direction.AxisDirection.POSITIVE, getAxis()), cylinder));
+	}
+
+	/**
+	 * Brings this section's stack of cosmetic block states back in line with the
+	 * engine around it, once, on the first tick after it loads.
+	 *
+	 * <p>The crankcase's seams, the shared intake manifold and the way the Oil Sump
+	 * and Carburetor are turned all live in block state properties maintained by
+	 * {@code updateShape}, which vanilla only calls when a neighbour changes. An
+	 * engine that was built before one of those properties existed therefore comes
+	 * back out of a save with it unset, and would keep its old, disjointed look
+	 * until the player happened to break a block next to it.
+	 *
+	 * <p>Done from here rather than from each block because the crankshaft is the
+	 * one part of the stack that ticks, and because it already knows where the rest
+	 * of the stack is. Four positions, once per section per load, each of which
+	 * writes nothing at all when the state is already right.
+	 */
+	private void knitCastings() {
+		if (level == null)
+			return;
+		EngineCasting.refresh(level, worldPosition);
+		EngineCasting.refresh(level, EngineComponents.cylinderPos(worldPosition));
+		EngineCasting.refresh(level, EngineComponents.carburetorPos(worldPosition));
+		EngineCasting.refresh(level, EngineComponents.oilSumpPos(worldPosition));
 	}
 
 	/**
@@ -1612,15 +2044,31 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	private void emitSpark(BlockPos cylinderPos) {
 		if (level == null)
 			return;
-		double x = cylinderPos.getX() + SPARK_PLUG_ELECTRODE.x;
-		double y = cylinderPos.getY() + SPARK_PLUG_ELECTRODE.y;
-		double z = cylinderPos.getZ() + SPARK_PLUG_ELECTRODE.z;
+		Vec3 gap = sparkPlugGap();
+		double x = cylinderPos.getX() + gap.x;
+		double y = cylinderPos.getY() + gap.y;
+		double z = cylinderPos.getZ() + gap.z;
 
 		level.addParticle(ParticleTypes.ELECTRIC_SPARK, x, y, z, 0.0D, 0.0D, 0.0D);
 
 		if (engine.getPhase() != EnginePhase.RUNNING)
 			level.playLocalSound(x, y, z, ECSounds.ENGINE_SPARK.get(), SoundSource.BLOCKS,
 				EngineTuning.SOUND_SPARK_VOLUME, 1.0F, false);
+	}
+
+	/**
+	 * The spark gap in this engine's own orientation.
+	 *
+	 * <p>The quarter turn a Z engine's Cylinder is drawn with maps the block's
+	 * (x, z) to (1 - z, x), which is what the blockstate's {@code "y": 90} does to
+	 * the baked model and what {@code rotate_y90} does to the Spark Plug's partial.
+	 * The particle has to make the same turn or it would fire beside the plug
+	 * instead of at it.
+	 */
+	private Vec3 sparkPlugGap() {
+		if (getAxis() != Axis.Z)
+			return SPARK_PLUG_ELECTRODE;
+		return new Vec3(1.0D - SPARK_PLUG_ELECTRODE.z, SPARK_PLUG_ELECTRODE.y, SPARK_PLUG_ELECTRODE.x);
 	}
 
 	// --- audio --------------------------------------------------------------
@@ -1723,8 +2171,29 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	private void tickEngineAudio() {
 		if (!(level instanceof ClientLevel clientLevel))
 			return;
-		combustionAudio.tick(clientLevel.getGameTime());
-		EngineSoundManager.tick(clientLevel, worldPosition, engine, combustionAudio.getEventRateHz());
+		combustionAudio.tick(clientLevel.getGameTime(), engine);
+		EngineSoundManager.tick(clientLevel, worldPosition, engine, combustionAudio);
+	}
+
+	/**
+	 * The gas made visible: a puff at the exhaust stack for every charge that
+	 * really burned, on its exhaust stroke, and - for a player wearing Engineer's
+	 * Goggles - the intake and exhaust traces that say which valve is which.
+	 *
+	 * <p>Bounded by the cylinder count {@link #adoptResolvedLayout} has already
+	 * taken off the world this tick, so the outlet is on the last Cylinder the
+	 * player can actually see, and no second scan is paid for.
+	 */
+	@OnlyIn(Dist.CLIENT)
+	private void tickFlowEffects() {
+		if (level == null)
+			return;
+		boolean teaching = ClientViewer.wearsGoggles();
+		flowEffects.tick(level, engine, getAxis(), engine.getCylinderCount(), this::cylinderPosition, teaching);
+		// Resolved only while there is something to show for it.
+		if (engine.getThermal()
+			.isBoiling())
+			flowEffects.tickHeat(level, engine, engineComponents().radiator(), getAxis(), this::cylinderPosition);
 	}
 
 	// --- mechanical coupling ------------------------------------------------
@@ -1848,15 +2317,9 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		return getEngineController().engine;
 	}
 
-	/**
-	 * How often this engine's combustion events are actually arriving, in events
-	 * per second, as measured on this client.
-	 *
-	 * <p>Measured rather than derived from RPM on purpose. A rate computed from
-	 * speed would be an assumption about firing; this is the firing.
-	 */
-	public float getCombustionEventRateHz() {
-		return combustionAudio.getEventRateHz();
+	/** What this client has measured of the engine's combustion. The controller's, like the state. */
+	public CombustionAudio getCombustionAudio() {
+		return getEngineController().combustionAudio;
 	}
 
 	public Axis getAxis() {
@@ -1897,22 +2360,24 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	 *                               before the simulation ran; a counter that moved
 	 *                               is a charge that really burned
 	 */
-	private void accumulateWear(EngineComponents components, int[] combustionEventsBefore) {
+	private boolean accumulateWear(EngineComponents components, int[] combustionEventsBefore) {
 		float revolutions = engine.getRevolutionsThisTick();
 		if (revolutions <= 0.0F)
-			return;
+			return false;
 
 		float rpm = engine.getMechanicalRpm();
 		float load = engine.getLoadFactor();
 		LubricationState lubrication = engine.getLubrication();
 		boolean filtered = components.hasAirFilter();
+		float thermal = engine.getThermal()
+			.wearMultiplier();
 		// 1 in any normal game. See EngineTuning#WEAR_MULTIPLIER_PROPERTY - it exists
 		// so that a whole engine's service life fits inside a manual test.
 		float rate = EngineTuning.wearRateMultiplier() * revolutions;
 
-		float bearing = EngineWearMath.bearingWearPerRevolution(lubrication, rpm, load) * rate;
-		float motion = EngineWearMath.cylinderWearPerRevolution(lubrication, rpm, load, filtered) * rate;
-		float perCombustion = EngineWearMath.cylinderWearPerCombustion(lubrication, rpm, load, filtered)
+		float bearing = EngineWearMath.bearingWearPerRevolution(lubrication, rpm, load, thermal) * rate;
+		float motion = EngineWearMath.cylinderWearPerRevolution(lubrication, rpm, load, filtered, thermal) * rate;
+		float perCombustion = EngineWearMath.cylinderWearPerCombustion(lubrication, rpm, load, filtered, thermal)
 			* EngineTuning.wearRateMultiplier();
 
 		for (EngineComponents.Cylinder cylinder : components.cylinders()) {
@@ -1929,6 +2394,149 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 				wear += perCombustion;
 			bore.addPistonWear(wear);
 		}
+		// The engine genuinely wore this tick. That is what gates every condition
+		// advancement - see EngineEventTracker - so that wear which arrived any other
+		// way cannot award one.
+		return true;
+	}
+
+	/**
+	 * Offers everything this engine just did to whoever deserves the credit.
+	 *
+	 * <p>Server-side, controller-only, and the single place advancement progress
+	 * originates. There is no scan anywhere: the tracker compares this tick against
+	 * the last one and almost always has nothing to say, so the common cost of this
+	 * method is one virtual call and an empty list.
+	 *
+	 * <p>Events are split by whether the mod can <b>know</b> who did it.
+	 *
+	 * <p>Fitting a part or completing a repair arrives through an interaction with
+	 * a player attached, so those are attributed exactly and go to nobody else.
+	 * Everything else uses the nearby path, which prefers the recent interactor
+	 * when there is one and otherwise credits whoever is close enough to be
+	 * watching.
+	 *
+	 * <p>That includes <b>cranking and starting</b>, and deliberately so. An engine
+	 * is turned over with Create's Hand Crank, which is Create's block and gives
+	 * this mod no callback naming the player - so there is no interaction to
+	 * attribute to. What there is instead is a guarantee that is just as good: the
+	 * Hand Crank must be held down, adjacent to the engine, for the whole of the
+	 * cranking, so anybody who cranked an engine is by construction standing next
+	 * to it. Insisting on exact attribution here would mean never awarding the
+	 * mod's two most important advancements to the person who earned them.
+	 */
+	private void dispatchEngineEvents(EngineComponents components, boolean wornThisTick) {
+		if (!(level instanceof ServerLevel serverLevel))
+			return;
+
+		EngineWearInputs wear = engine.getWear();
+		int cylinders = components.cylinderCount();
+		// COMPLETE, not merely mechanically valid: the two differ by the Camshaft, and
+		// the difference is exactly the one an advancement about having built an engine
+		// must not ignore. Everything else the tracker gates on "valid" - the running,
+		// the moving, the wearing - is about an engine that is doing something, and an
+		// engine with no valvetrain cannot do any of it either.
+		boolean engineComplete = engine.isStructureValid() && camshaftInstalled;
+		List<EngineEventRecord> events = eventTracker.tick(engine.getPhase(), engine.isActivelyGenerating(),
+			engineComplete, cylinders, Integer.bitCount(engine.getActiveCylinderMask()),
+			engine.getLubrication(), engine.getMechanicalRpm(), engine.getLoadFactor(), wornThisTick,
+			wear.mechanicalCondition(), worstCompressionCondition(wear, cylinders),
+			wear.overallCondition(cylinders));
+		EngineEventRecord overheated = eventTracker.overheating(engine.getPhase() == EnginePhase.RUNNING
+			&& engine.getThermal()
+				.getState() == ThermalState.OVERHEATING,
+			cylinders, Integer.bitCount(engine.getActiveCylinderMask()), wear.overallCondition(cylinders));
+		if (overheated != null)
+			interactions.fireNearby(serverLevel, worldPosition.getX() + 0.5D, worldPosition.getY() + 0.5D,
+				worldPosition.getZ() + 0.5D, overheated);
+
+		for (EngineEventRecord record : events)
+			switch (record.event()) {
+				// Arrived through an interaction that named a player. Nobody else may
+				// have these.
+				case ASSEMBLED, MAINTENANCE_COMPLETED -> interactions.fireAttributed(serverLevel, record);
+				// Everything else, including cranking and starting. See the note above.
+				default -> interactions.fireNearby(serverLevel, worldPosition.getX() + 0.5D,
+					worldPosition.getY() + 0.5D, worldPosition.getZ() + 0.5D, record);
+			}
+	}
+
+	/** The worst compression of any of this engine's cylinders. */
+	private static WearCondition worstCompressionCondition(EngineWearInputs wear, int cylinderCount) {
+		WearCondition worst = WearCondition.PRISTINE;
+		for (int cylinder = 0; cylinder < cylinderCount; cylinder++)
+			worst = WearCondition.worst(worst, wear.compressionCondition(cylinder));
+		return worst;
+	}
+
+	/**
+	 * Records that a player just did something to this engine, so that whatever it
+	 * does over the next few seconds is credited to them.
+	 *
+	 * <p>Called from the interactions that constitute "messing with an engine":
+	 * cranking it, switching its ignition, changing its throttle, and fitting or
+	 * removing any of its parts. Routed to the controller because attribution
+	 * belongs to the engine rather than to the section that happened to be clicked.
+	 */
+	public void rememberInteraction(Player player) {
+		if (level instanceof ServerLevel serverLevel)
+			getEngineController().interactions.remember(player, serverLevel);
+	}
+
+	/**
+	 * Looks at what this engine has just become and, if it is something the mod
+	 * does not support, tells the player who built it.
+	 *
+	 * <p>Called from block placement rather than from the tick, because it is about
+	 * a thing a player just did and because an unsupported layout is a stable state
+	 * - polling it every tick would say the same thing forever.
+	 *
+	 * <p>Reads the layout fresh rather than trusting a cached one: the block that
+	 * triggered this was placed moments ago and the engine may not have ticked
+	 * since.
+	 */
+	public void reportLayoutIfRefused(Player player) {
+		if (level == null || level.isClientSide)
+			return;
+		EngineComponents components = resolveComponents();
+		if (components.status() == EngineAssemblyStatus.OVERSIZED)
+			reportInvalidLayout(player, EngineEventRecord.InvalidLayout.TOO_MANY_CYLINDERS);
+		else if (components.hasFlywheelConflict())
+			reportInvalidLayout(player, EngineEventRecord.InvalidLayout.SECOND_FLYWHEEL);
+	}
+
+	/**
+	 * Reports that a player tried to build something this engine does not support.
+	 *
+	 * <p>Fired at the moment of refusal - the layout stays invalid, and these are
+	 * jokes about finding an edge rather than a way past one.
+	 */
+	public void reportInvalidLayout(Player player, EngineEventRecord.InvalidLayout reason) {
+		if (!(level instanceof ServerLevel serverLevel) || !(player instanceof ServerPlayer serverPlayer))
+			return;
+		rememberInteraction(player);
+		ECCriteriaTriggers.ENGINE_EVENT.get()
+			.fire(serverPlayer, EngineEventRecord.invalidLayout(reason));
+	}
+
+	/**
+	 * Reports that maintenance improved this engine.
+	 *
+	 * <p>Takes both ends of the repair because only the pair is meaningful: pulling
+	 * a worn part out and pushing the same one back changes nothing, and must not
+	 * read as a repair. The tracker rejects any pair that is not an improvement.
+	 */
+	public void reportMaintenance(Player player, WearCondition before, WearCondition after) {
+		if (!(level instanceof ServerLevel serverLevel))
+			return;
+		CrankshaftBlockEntity controller = getEngineController();
+		controller.interactions.remember(player, serverLevel);
+		int cylinders = controller.engineComponents()
+			.cylinderCount();
+		EngineEventRecord record = controller.eventTracker.maintenance(before, after, cylinders,
+			Integer.bitCount(controller.engine.getActiveCylinderMask()));
+		if (record != null)
+			controller.interactions.fireAttributed(serverLevel, record);
 	}
 
 	/**
@@ -2055,8 +2663,13 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		bearingWear = updated;
 
 		float quantised = EngineWearMath.quantiseWear(bearingWear);
-		if (quantised == syncedBearingWear)
+		if (quantised == syncedBearingWear) {
+			// The chunk still has to know it is worth saving: a hundredth of a service
+			// life is hours of running, and a chunk nobody marked would forget them.
+			// Flag only - no comparator pass, no packet.
+			level.blockEntityChanged(worldPosition);
 			return;
+		}
 		syncedBearingWear = quantised;
 		setChanged();
 		sync();
@@ -2081,38 +2694,61 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	@Override
 	protected void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
 		super.read(tag, registries, clientPacket);
-		// The crank angle is persisted deliberately: it is one float, and keeping it
-		// means a chunk reload does not visibly snap the piston to a new position.
-		engine.setCrankAngleDegrees(tag.getFloat(KEY_CRANK_ANGLE));
+		// WHICH SCHEMA WROTE THIS. Read first, because what every rotational key below
+		// means depends on the answer - see EngineSchema.
+		// The engine's shape, before anything that is counted per cylinder. Restored
+		// rather than re-derived only so that the first tick back has something to
+		// compare its own derivation against: a reload that found the default single
+		// cylinder where an inline-4 stood would read as the player having just
+		// rebuilt the engine, and would stop it.
+		cylinderIndex = Math.min(Math.max(tag.getInt(KEY_CYLINDER_INDEX), 0), EngineTuning.MAX_CYLINDERS - 1);
+		cylinderCount = Math.min(Math.max(tag.getInt(KEY_CYLINDER_COUNT), 1), EngineTuning.MAX_CYLINDERS);
+		sparkPlugMask = tag.getInt(KEY_SPARK_PLUG_MASK);
+
+		int schemaVersion = EngineSchema.versionOf(tag.getInt(KEY_SCHEMA_VERSION));
+		boolean legacySave = EngineSchema.needsMigration(schemaVersion);
+
+		if (legacySave) {
+			// A version-1 save holds one crank angle in [0, 360) and no cycle at all.
+			// One physical angle is two cycle positions on two different strokes, and
+			// nothing on disk distinguishes them - so this does not guess. It keeps the
+			// piston exactly where the player left it, on the compression/power half,
+			// and makes that choice safe by refusing to carry anything that could turn
+			// into free power: no arming latch, no firing key, no burning charge.
+			engine.restoreCycle(cylinderCount, sparkPlugMask, 0L,
+				FourStrokeCycle.normalizeRevolution(tag.getFloat(KEY_CRANK_ANGLE)), 0, new long[0]);
+		} else {
+			// The authoritative pair, restored together. Persisted deliberately: two
+			// floats and a long, and keeping them means a chunk reload does not snap the
+			// piston to a new position OR put the valvetrain a stroke out of phase.
+			engine.restoreCycle(cylinderCount, sparkPlugMask, tag.getLong(KEY_CYCLE_INDEX),
+				tag.getFloat(KEY_CYCLE_ANGLE), tag.getInt(KEY_ARMED), tag.getLongArray(KEY_LAST_FIRED));
+		}
 		// A running engine should survive a chunk reload rather than silently dying,
 		// so the phase and the engine's own momentum are restored too. Structure
 		// validity and the effective ignition are re-derived from the world on the
 		// next server tick.
-		engine.setPhase(EnginePhase.byId(tag.getString(KEY_PHASE)));
+		engine.setPhase(legacySave ? EngineSchema.migratedPhase(EnginePhase.byId(tag.getString(KEY_PHASE)))
+			: EnginePhase.byId(tag.getString(KEY_PHASE)));
 		// THE authoritative rotational state, and the only one that is persisted:
 		// signed angular velocity. Everything else about how fast this engine is
 		// turning - what Create is told it generates, what the network is running at
 		// - is a representation of this number and is rebuilt from it below.
 		engine.setSimulatedRpm(tag.getFloat(KEY_SIMULATED_RPM));
 
-		// The engine's shape. Restored rather than re-derived only so that the first
-		// tick back has something to compare its own derivation against: a reload
-		// that found the default single cylinder where an inline-4 stood would read
-		// as the player having just rebuilt the engine, and would stop it.
-		cylinderIndex = Math.min(Math.max(tag.getInt(KEY_CYLINDER_INDEX), 0), EngineTuning.MAX_CYLINDERS - 1);
-		cylinderCount = Math.min(Math.max(tag.getInt(KEY_CYLINDER_COUNT), 1), EngineTuning.MAX_CYLINDERS);
-		sparkPlugMask = tag.getInt(KEY_SPARK_PLUG_MASK);
 		// Restored rather than re-derived for the same reason the index and count are:
 		// so that an over-long run does not present itself as a valid engine for the
 		// tick or two before the first placement scan runs. The world decides on that
 		// tick, as always.
 		oversized = tag.getBoolean(KEY_OVERSIZED);
-		engine.setLayout(cylinderCount, sparkPlugMask);
 		// This section's own bearings. Absent from a world saved before this
 		// milestone, and getFloat answers 0 for a missing key, so every existing
 		// crankcase comes back pristine - which is the only honest answer for a part
 		// that has never worn anything.
 		setBearingWear(tag.getFloat(KEY_BEARING_WEAR));
+		// Before restoreAfterLoad, which derives the engine's capacity from it.
+		engine.getThermal()
+			.setCelsius(tag.contains(KEY_TEMPERATURE) ? tag.getFloat(KEY_TEMPERATURE) : Float.NaN);
 
 		if (clientPacket) {
 			// The client is shown what the server decided, never a second opinion:
@@ -2140,19 +2776,40 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			// bookkeeping: it is the condition an external source cannot fake, and
 			// dropping it used to make a saved running engine disown its own kinetic
 			// network for a tick before claiming it back.
-			int[] combustionAges = tag.getIntArray(KEY_COMBUSTION_AGE);
-			if (combustionAges.length > 0)
-				engine.setTicksSinceCombustion(combustionAges);
-			else
-				// A save from before this engine had cylinders to count separately.
-				engine.setTicksSinceCombustion(tag.getInt(KEY_COMBUSTION_AGE));
+			if (legacySave) {
+				// The ages are a reading of combustion measured against a firing interval
+				// that has just doubled, so every entry in them is now the wrong unit.
+				// Cleared rather than converted: rebuilding the mask from genuine
+				// four-stroke combustion costs a fraction of a second of HUD continuity,
+				// and cannot hand Create capacity for an engine that has not yet burned
+				// anything under the new rules - which it cannot have, since it has no
+				// Camshaft.
+				engine.setTicksSinceCombustion(-1);
+			} else {
+				int[] combustionAges = tag.getIntArray(KEY_COMBUSTION_AGE);
+				if (combustionAges.length > 0)
+					engine.setTicksSinceCombustion(combustionAges);
+				else
+					// A save from before this engine had cylinders to count separately.
+					engine.setTicksSinceCombustion(tag.getInt(KEY_COMBUSTION_AGE));
+			}
 			// The published speed is deliberately NOT restored - it is a cached
 			// derivative of the momentum above, so it is reconstructed from that
 			// momentum instead, and the first reconciled server tick then replaces
 			// even the reconstruction with a freshly derived value. What this refuses
 			// to do is let a number Create happened to be holding at save time outlive
 			// the physical state it was supposed to describe.
-			engine.restoreAfterLoad(tag.getBoolean(KEY_GENERATING));
+			// A migrated engine never comes back generating. It has no valvetrain, so it
+			// cannot legitimately be combusting, and claiming otherwise would publish
+			// Stress Capacity for power it has no way to produce. Its momentum is kept -
+			// EnginePhase.COASTING is precisely "stopped burning, still turning" - so
+			// nothing snaps to a halt and it reaches rest through the ordinary spin-down
+			// the player can watch.
+			engine.restoreAfterLoad(!legacySave && tag.getBoolean(KEY_GENERATING));
+			if (legacySave)
+				// Its progress counts firing events that no longer happen at that rate.
+				engine.setStartAttempt(0, 0);
+			savedAt = tag.contains(KEY_SAVED_AT) ? tag.getLong(KEY_SAVED_AT) : -1L;
 			needsPostLoadReconcile = true;
 			postLoadWaitTicks = 0;
 		}
@@ -2177,8 +2834,15 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		if (tag.contains(KEY_MANUAL_IGNITION))
 			manualIgnition = tag.getBoolean(KEY_MANUAL_IGNITION);
 		controlModuleInstalled = tag.getBoolean(KEY_CONTROL_MODULE);
+		// Absent from every version-1 world, and getBoolean answers false - which is
+		// the correct and deliberate answer: existing engines get NO free Camshaft.
+		// There is no legacy compatibility flag and no virtual valvetrain; the player
+		// crafts one and fits it, exactly as a new engine's owner does.
+		camshaftInstalled = tag.getBoolean(KEY_CAMSHAFT);
+		engine.setCamshaftInstalled(camshaftInstalled);
 		redstoneSignal = tag.getInt(KEY_REDSTONE_SIGNAL);
-		engine.setStartAttempt(tag.getInt(KEY_START_PROGRESS), tag.getInt(KEY_START_REQUIRED));
+		if (!legacySave)
+			engine.setStartAttempt(tag.getInt(KEY_START_PROGRESS), tag.getInt(KEY_START_REQUIRED));
 		engine.setFuelAvailable(tag.getBoolean(KEY_FUEL_AVAILABLE));
 		// There is no second, all-or-nothing spark plug flag to read back here any
 		// more. SparkPlugMask above is the whole answer, per cylinder, and reading a
@@ -2190,7 +2854,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		// discarding the revolutions already banked towards the next draw.
 		engine.setCombustionEventsSinceOilDraw(tag.getInt(KEY_OIL_WEAR));
 		// The engine's own record of how many times each cylinder has sparked and
-		// burned. No longer the event channel - EngineCombustionEventsPayload is -
+		// burned. No longer the event channel - EngineTickPayload is -
 		// but still real state: it is what the server diffs each tick to decide which
 		// bits to set, so it has to survive a reload rather than restart from zero.
 		engine.setEventIds(tag.getIntArray(KEY_SPARK_EVENT), tag.getIntArray(KEY_COMBUSTION_EVENT));
@@ -2199,7 +2863,19 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	@Override
 	protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
 		super.write(tag, registries, clientPacket);
-		tag.putFloat(KEY_CRANK_ANGLE, engine.getCrankAngleDegrees());
+		// What schema this tag is in. Written on both paths, so a client packet is as
+		// self-describing as a save file and neither has to be inferred.
+		tag.putInt(KEY_SCHEMA_VERSION, EngineSchema.CURRENT_VERSION);
+		// THE AUTHORITATIVE POSITION: which cycle, and where in it. The physical crank
+		// angle is deliberately NOT saved beside them - it is a fold of the cycle angle,
+		// and a saved representation beside the thing it represents is how the two come
+		// back disagreeing.
+		tag.putLong(KEY_CYCLE_INDEX, engine.getCycleIndex());
+		tag.putFloat(KEY_CYCLE_ANGLE, engine.getCycleAngleDegrees());
+		// Which cylinders are holding a charge they have not burned. Persisted because
+		// it is physical state - a cylinder really has inhaled - and synchronised
+		// because the client needs it to know whether a bang is coming.
+		tag.putInt(KEY_ARMED, engine.getArmedMask());
 		tag.putString(KEY_PHASE, engine.getPhase()
 			.getId());
 		tag.putFloat(KEY_SIMULATED_RPM, engine.getSimulatedRpm());
@@ -2228,12 +2904,28 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 				.averageBearingWear());
 		} else {
 			tag.putIntArray(KEY_COMBUSTION_AGE, engine.copyOfTicksSinceCombustion());
+			// Which firing opportunity each cylinder last took. Disk only: it is what
+			// makes a duplicate combustion detectable, and a save taken between a
+			// cylinder's ignition and the end of its power stroke would otherwise come
+			// back able to light the very same opportunity a second time. The client
+			// never asks the question, so it is never sent one.
+			tag.putLongArray(KEY_LAST_FIRED, engine.copyOfLastFiredCycles());
+			if (level != null)
+				tag.putLong(KEY_SAVED_AT, savedAt >= 0L ? savedAt : level.getGameTime());
 		}
+		if (engine.getThermal()
+			.isKnown())
+			tag.putFloat(KEY_TEMPERATURE, engine.getThermal()
+				.getCelsius());
 		tag.putBoolean(KEY_GENERATING, engine.isActivelyGenerating());
 		tag.putBoolean(KEY_IGNITION, engine.isIgnitionEnabled());
 		tag.putBoolean(KEY_STRUCTURE_VALID, engine.isStructureValid());
 		tag.putBoolean(KEY_MANUAL_IGNITION, manualIgnition);
 		tag.putBoolean(KEY_CONTROL_MODULE, controlModuleInstalled);
+		// THIS SECTION'S OWN flag, like the module's. Written to disk because it is the
+		// authoritative record of where a real item lives, and to the client because the
+		// valvetrain has to be drawn and a missing one has to be diagnosed.
+		tag.putBoolean(KEY_CAMSHAFT, camshaftInstalled);
 		tag.putInt(KEY_REDSTONE_SIGNAL, redstoneSignal);
 		tag.putInt(KEY_START_PROGRESS, engine.getStartProgress());
 		tag.putInt(KEY_START_REQUIRED, engine.getRequiredStartCycles());
@@ -2243,7 +2935,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		tag.putInt(KEY_OIL_WEAR, engine.getCombustionEventsSinceOilDraw());
 		// One counter per cylinder, because a spark and a bang happen at a PLACE. They
 		// are the server's running tally, not the wire format: the live events reach
-		// the client through EngineCombustionEventsPayload, and these are what the
+		// the client through EngineTickPayload, and these are what the
 		// server diffs each tick to work out which of its bits to set. Saved so that
 		// diff has something to compare against after a reload; carried in the client
 		// packet too, for the goggle diagnostics.
@@ -2319,6 +3011,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		// so an update sent for some other reason still counts and the next quantum
 		// crossing is not sent twice.
 		syncedEngineBearingWear = quantisedEngineBearingWear();
+		syncedTemperatureStep = temperatureStep();
 		sync();
 		// A freewheeling engine is the one state whose rotation the client integrates
 		// for itself, so it is the one state worth confirming often: about eight
@@ -2420,10 +3113,12 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		addControlLines(tooltip, control);
 		addLayoutWarning(tooltip, components);
 		addFlywheelWarning(tooltip, components);
+		addCamshaftWarning(tooltip);
 		addSparkPlugWarning(tooltip, components);
 		addConditionLine(tooltip, components);
 		addFuelLines(tooltip, components.carburetor());
 		addLubricationLines(tooltip, components.oilSump());
+		addThermalLines(tooltip, state, components);
 		addWearRiskLines(tooltip, state, components);
 
 		if (phase == EnginePhase.STARTING)
@@ -2481,30 +3176,93 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	 * deliberate: an engine geared up past its rated speed by a stronger network is
 	 * being destroyed whether or not it is burning anything, and this is where a
 	 * player finds that out.
+	 *
+	 * <h2>Root causes, not cascades</h2>
+	 * A warning is only worth printing if the player can act on it and if acting on
+	 * it would help. Two of these are therefore conditional on more than their own
+	 * multiplier:
+	 * <ul>
+	 * <li>The Air Filter warning is suppressed while there is no Carburetor at all.
+	 * The filter mounts on the Carburetor, so an engine missing one cannot be given
+	 * a filter, and printing
+	 * <pre>
+	 * Fuel:      No Carburetor
+	 * Wear Risk: No Air Filter
+	 * </pre>
+	 * asks the player to fix the second thing when the first is what is wrong. The
+	 * warning becomes true and useful the moment a Carburetor exists.</li>
+	 * <li>Heavy load is not shown on its own at all. After the 13.1 rebalance a full
+	 * load is 1.6x on the bearings against a baseline measured in thousands of
+	 * hours - it is work, not abuse, and an engine earning its keep must not be made
+	 * to look broken for doing so. It is only worth a line when it is <i>compounding</i>
+	 * something that genuinely is abuse, because that combination is where the wear
+	 * model actually bites.</li>
+	 * </ul>
 	 */
+	private void addThermalLines(List<Component> tooltip, EngineState state, EngineComponents components) {
+		EngineThermalText.temperatureLine(state.getThermal())
+			.forGoggles(tooltip, 1);
+		RadiatorBlockEntity radiator = components.radiator();
+		if (radiator == null) {
+			ECLang.translate("gui.cooling", ECLang.translate("gui.cooling.air")
+				.style(ChatFormatting.WHITE)
+				.component())
+				.style(ChatFormatting.GRAY)
+				.forGoggles(tooltip, 1);
+			// Said only to somebody who has the problem it solves.
+			if (state.getThermal()
+				.getState() == ThermalState.OVERHEATING)
+				ECLang.translate("gui.cooling.hint")
+					.style(ChatFormatting.DARK_GRAY)
+					.forGoggles(tooltip, 1);
+			return;
+		}
+		int coolant = radiator.getCoolantAmount();
+		ECLang.translate("gui.cooling", (coolant <= 0 ? ECLang.translate("gui.cooling.no_coolant")
+			.style(ChatFormatting.RED)
+			: ECLang.translate("gui.cooling.water", ECLang.number(coolant)
+				.component(),
+				ECLang.number(radiator.getCapacity())
+					.style(ChatFormatting.DARK_GRAY)
+					.component())
+				.style(radiator.getFill() < ThermalTuning.COOLANT_FULL_EFFECT_FILL ? ChatFormatting.GOLD
+					: ChatFormatting.AQUA)).component())
+			.style(ChatFormatting.GRAY)
+			.forGoggles(tooltip, 1);
+	}
+
 	private void addWearRiskLines(List<Component> tooltip, EngineState state, EngineComponents components) {
 		if (state.isAtRest())
 			return;
 
 		LubricationState lubrication = state.getLubrication();
+		boolean poorlyLubricated = lubrication != LubricationState.NORMAL;
 		if (lubrication == LubricationState.DRY)
 			addWearRisk(tooltip, "no_oil", ChatFormatting.RED);
 		else if (lubrication == LubricationState.LOW)
 			addWearRisk(tooltip, "low_oil", ChatFormatting.GOLD);
 
-		if (!components.hasAirFilter())
+		// Only once the part it mounts on exists - see the class note above.
+		ThermalState thermal = state.getThermal()
+			.getState();
+		if (thermal == ThermalState.OVERHEATING)
+			addWearRisk(tooltip, "overheating", ChatFormatting.RED);
+		else if (thermal == ThermalState.COLD && state.getPhase() == EnginePhase.RUNNING)
+			addWearRisk(tooltip, "cold", ChatFormatting.AQUA);
+		if (components.hasCarburetor() && !components.hasAirFilter())
 			addWearRisk(tooltip, "no_air_filter", ChatFormatting.GOLD);
 
 		// Mechanical speed, not generated: the whole point of the overspeed term is
 		// the engine that something else is turning faster than it could turn itself.
-		if (EngineWearMath.isOverspeed(state.getMechanicalRpm()))
+		boolean oversped = EngineWearMath.isOverspeed(state.getMechanicalRpm());
+		if (oversped)
 			addWearRisk(tooltip, "overspeed", ChatFormatting.RED);
 
 		// Resolved here rather than read from the simulation's own copy, which is only
 		// ever written on the server: Create synchronises the network's stress and
 		// capacity to clients for its own overlays, so this is the same figure the
 		// engine is actually wearing against.
-		if (EngineWearMath.isHeavyLoad(readLoadFactor()))
+		if ((poorlyLubricated || oversped) && EngineWearMath.isHeavyLoad(readLoadFactor()))
 			addWearRisk(tooltip, "heavy_load", ChatFormatting.GOLD);
 	}
 
@@ -2644,6 +3402,35 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			return;
 		ECLang.translate("gui.flywheel_conflict")
 			.style(ChatFormatting.RED)
+			.forGoggles(tooltip, 1);
+	}
+
+	/**
+	 * The missing Camshaft, and <b>only</b> when it is missing.
+	 *
+	 * <p>Above the plug warning because it is upstream of it. An engine with no
+	 * Camshaft never draws a charge, so a player told about the plug first would
+	 * go and fix the second thing wrong with the machine and watch it still fail
+	 * to catch.
+	 *
+	 * <p>Phrased as a <i>part</i> that is absent, never as an engine that is
+	 * invalid, because the engine is not invalid. It is assembled correctly, it
+	 * turns, its structure lines all read green, and it cannot fire. Calling that
+	 * broken would send the player hunting a layout fault that does not exist.
+	 */
+	private void addCamshaftWarning(List<Component> tooltip) {
+		if (engineHasCamshaft())
+			return;
+		// SPECIFICALLY, and above the plug warning, because it is upstream of it: an
+		// engine with no Camshaft cannot draw a charge at all, so telling the player
+		// about a missing plug first would send them to fix the second thing wrong
+		// with it. And it is NOT phrased as the engine being invalid - it is a
+		// complete, turnable machine with a part missing, and calling that broken
+		// would send the player looking for a structure fault that is not there.
+		ECLang.translate("gui.camshaft", ECLang.translate("gui.value.missing")
+			.style(ChatFormatting.RED)
+			.component())
+			.style(ChatFormatting.GRAY)
 			.forGoggles(tooltip, 1);
 	}
 
@@ -2807,6 +3594,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			.style(firing == components.cylinderCount() ? ChatFormatting.GREEN
 				: firing == 0 ? ChatFormatting.DARK_GRAY : ChatFormatting.GOLD));
 		addCylinderStatusLine(tooltip, state);
+		addFourStrokeDiagnostics(tooltip, state);
 		addConditionDiagnostics(tooltip, components);
 		if (components.oversized())
 			ECLang.translate("gui.too_many_cylinders", ECLang.number(EngineTuning.MAX_CYLINDERS)
@@ -2926,6 +3714,54 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	}
 
 	/**
+	 * Where the engine is in its four-stroke cycle, and which stroke each cylinder is
+	 * on. <b>Sneak view only.</b>
+	 *
+	 * <h2>Why this is worth a line at all</h2>
+	 * A four-stroke's most confusing property is that three quarters of what it does
+	 * makes no power. A player watching one cylinder of an inline-4 sit apparently
+	 * idle for a revolution, or watching an engine turn over with nothing happening
+	 * because its Camshaft is out, has no way to tell a fault from the machine
+	 * working - unless it says which stroke each bore is on. This is the readout the
+	 * Ponder scene teaches the vocabulary for.
+	 *
+	 * <h2>And why the cycle angle is here and not on the front</h2>
+	 * "Cycle 137 degrees" is a developer's number. It goes behind sneak, beside the
+	 * crank angle it is the other half of, and it earns its place there for one
+	 * reason: it is the ONLY way to see the difference between a client that is in
+	 * phase and one that is a stroke out - the piston looks identical either way.
+	 */
+	private void addFourStrokeDiagnostics(List<Component> tooltip, EngineState state) {
+		if (!state.hasCamshaft()) {
+			// Named, rather than left to be inferred from four cylinders reporting
+			// nothing. The stroke lines below would be perfectly honest - the engine
+			// really is turning through them - and perfectly misleading.
+			diagnostic(tooltip, "camshaft", ECLang.translate("gui.value.missing")
+				.style(ChatFormatting.RED));
+			return;
+		}
+		diagnostic(tooltip, "cycle_angle", ECLang.number(state.getCycleAngleDegrees())
+			.text("\u00b0")
+			.style(ChatFormatting.WHITE));
+		diagnostic(tooltip, "camshaft_angle", ECLang.number(state.getCamshaftAngleDegrees())
+			.text("\u00b0")
+			.style(ChatFormatting.WHITE));
+		for (int cylinder = 0; cylinder < state.getCylinderCount(); cylinder++) {
+			FourStrokePhase stroke = state.getCylinderPhase(cylinder);
+			// The arming latch beside the stroke, because together they are the whole
+			// answer to "why has that cylinder not fired": a cylinder on COMPRESSION
+			// with no charge is about to misfire, and no other pair of readings says
+			// so.
+			LangBuilder value = ECLang.translate("gui.stroke." + stroke.getId())
+				.style(state.isArmed(cylinder) ? ChatFormatting.GREEN : ChatFormatting.GRAY);
+			ECLang.translate("gui.cylinder_stroke", ECLang.number(cylinder + 1)
+				.component(), value.component())
+				.style(ChatFormatting.DARK_GRAY)
+				.forGoggles(tooltip, 2);
+		}
+	}
+
+	/**
 	 * Which cylinders are working, at a glance: a filled circle per firing cylinder
 	 * and a hollow one per dead cylinder, in crank-axis order.
 	 *
@@ -3003,15 +3839,12 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	 * renderer also removes the separator it had already inserted when this returns
 	 * false, so declining costs nothing.
 	 *
-	 * <p>Reaching for the client player here follows Create's own precedent -
-	 * {@code KineticBlockEntity#addToTooltip} uses client-only types too. This is
-	 * only ever invoked from the overlay renderer, which is client-side by
-	 * definition.
+	 * <p>Only ever invoked from the overlay renderer. The client player is asked for
+	 * through {@link ClientViewer} all the same, or a server could not load this class.
 	 */
 	@Override
 	public boolean addToTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
-		Player player = Minecraft.getInstance().player;
-		if (player == null || GogglesItem.isWearingGoggles(player))
+		if (ClientViewer.wearsGoggles())
 			return false;
 
 		EngineState state = getEngineState();

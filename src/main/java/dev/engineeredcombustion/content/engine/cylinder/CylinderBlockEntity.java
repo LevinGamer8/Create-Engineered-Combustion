@@ -21,6 +21,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
@@ -117,6 +118,68 @@ public class CylinderBlockEntity extends BlockEntity implements IHaveGoggleInfor
 	}
 
 	/**
+	 * The condition of the assembly last taken out of this bore, for deciding
+	 * whether fitting the next one was a repair.
+	 *
+	 * <p>Deliberately transient and deliberately narrow. A repair is
+	 * "the part that was in here was worse than the part that is in here now", and
+	 * that comparison needs exactly one number to survive exactly as long as it
+	 * takes a player to swap a piston. Persisting it would mean saving a fact about
+	 * a part that is no longer anywhere near this cylinder, and tracking item
+	 * identity would mean the fragile permanent bookkeeping the milestone
+	 * explicitly says not to introduce for this.
+	 *
+	 * <p>-1 when nothing has been removed from this bore since it loaded, which
+	 * reads as "no repair to speak of" and is the right answer for a first
+	 * installation.
+	 */
+	private float lastRemovedPistonWear = -1.0F;
+
+	/**
+	 * Tells this cylinder's engine that a player just worked on it.
+	 *
+	 * <p>Routed to the controller because attribution belongs to the engine rather
+	 * than to whichever block was clicked, and a quiet no-op on a cylinder that is
+	 * not part of a valid engine yet - which is the ordinary case while one is
+	 * being built.
+	 */
+	public void noteEngineInteraction(Player player) {
+		CrankshaftBlockEntity controller = engineController();
+		if (controller != null)
+			controller.rememberInteraction(player);
+	}
+
+	/** Tells this cylinder's engine that a repair improved it. */
+	public void reportEngineMaintenance(Player player, WearCondition before, WearCondition after) {
+		CrankshaftBlockEntity controller = engineController();
+		if (controller != null)
+			controller.reportMaintenance(player, before, after);
+	}
+
+	/**
+	 * The controller of this cylinder's engine, or null when it is not part of one.
+	 *
+	 * <p>Goes through {@link #getCrankshaft()} rather than looking a block up by
+	 * geometry, so the rule about where a cylinder's crankshaft sits stays in
+	 * {@code EngineComponents} where the rest of the layout lives.
+	 */
+	@Nullable
+	private CrankshaftBlockEntity engineController() {
+		CrankshaftBlockEntity crankshaft = getCrankshaft();
+		return crankshaft == null ? null : crankshaft.getEngineController();
+	}
+
+	/** The condition of the last assembly taken out of this bore, or null. */
+	public WearCondition lastRemovedPistonCondition() {
+		return lastRemovedPistonWear < 0.0F ? null : WearCondition.of(lastRemovedPistonWear);
+	}
+
+	/** Forgets it, once it has been used to judge one swap. */
+	public void forgetLastRemovedPiston() {
+		lastRemovedPistonWear = -1.0F;
+	}
+
+	/**
 	 * Takes the assembly out and hands back the wear to put on the item.
 	 *
 	 * <p>The only way to remove one, and one call rather than a read and a remove,
@@ -133,6 +196,9 @@ public class CylinderBlockEntity extends BlockEntity implements IHaveGoggleInfor
 		if (!pistonInstalled)
 			return -1.0F;
 		float wear = pistonWear;
+		// Remembered so that fitting the next one can be recognised as a repair - or
+		// recognised as not being one, which is the joke the milestone asks for.
+		lastRemovedPistonWear = wear;
 		setPistonInstalled(false);
 		return wear;
 	}
@@ -174,8 +240,11 @@ public class CylinderBlockEntity extends BlockEntity implements IHaveGoggleInfor
 		pistonWear = updated;
 
 		float quantised = EngineWearMath.quantiseWear(pistonWear);
-		if (quantised == syncedPistonWear)
+		if (quantised == syncedPistonWear) {
+			// Not worth a packet yet, but worth saving - see addBearingWear.
+			level.blockEntityChanged(worldPosition);
 			return;
+		}
 		syncedPistonWear = quantised;
 		// setChanged as part of the update: this is the point at which the value on
 		// disk would be meaningfully stale, and it is rare enough to be free.
@@ -257,6 +326,33 @@ public class CylinderBlockEntity extends BlockEntity implements IHaveGoggleInfor
 	}
 
 	/**
+	 * Where this cylinder is in its four-stroke cycle, part way through the current
+	 * frame, in {@code [0, 720)}.
+	 *
+	 * <p>What the valve gear is drawn from. Read from the crankshaft for the same
+	 * reason the crank angle is: there is one cycle position in an engine and every
+	 * cylinder is a view of it, so a valve cannot be drawn at an instant the piston
+	 * beneath it is not at.
+	 *
+	 * <p>Zero with no crankshaft, which is harmless - a cylinder standing on nothing
+	 * has no engine to be in step with, and {@link #hasCamshaft()} is false there
+	 * anyway, so nothing that reads this is drawn.
+	 */
+	public float getCycleAngleForRender(float partialTicks) {
+		CrankshaftBlockEntity crankshaft = getCrankshaft();
+		if (crankshaft == null)
+			return 0.0F;
+		return crankshaft.getEngineState()
+			.getLocalRenderCycleAngleDegrees(crankshaft.getCylinderIndex(), partialTicks);
+	}
+
+	/** Whether this cylinder's engine has a Camshaft, and therefore a valve gear to draw. */
+	public boolean hasCamshaft() {
+		CrankshaftBlockEntity crankshaft = getCrankshaft();
+		return crankshaft != null && crankshaft.engineHasCamshaft();
+	}
+
+	/**
 	 * How brightly the combustion chamber should be drawn this frame, 0 when
 	 * nothing is burning.
 	 *
@@ -278,6 +374,30 @@ public class CylinderBlockEntity extends BlockEntity implements IHaveGoggleInfor
 	 * vertical anyway, so the choice is invisible.
 	 */
 	public Direction.Axis getEngineAxisForRender() {
+		// THIS BLOCK'S OWN BLOCK STATE, not the crankshaft's.
+		//
+		// The Cylinder already carries the engine's axis as a synchronised block state
+		// property - it is what turns the baked model, and what puts the intake port on
+		// the flank facing away from the crank run. Asking the Crankshaft's block entity
+		// instead was the orientation bug: that entity may simply not be there on the
+		// client (an unloaded chunk, a section not yet synchronised, or no Crankshaft at
+		// all), and the fallback was Axis.X - so on a Z-axis engine the Spark Plug and
+		// the connecting rod were drawn a quarter turn out from the casting they belong
+		// to, while the Cylinder's own model was correctly turned around them.
+		//
+		// The block state is present on the client by construction and cannot disagree
+		// with the model it turns, which is what makes this the one right source.
+		BlockState state = getBlockState();
+		if (state.hasProperty(CylinderBlock.AXIS)) {
+			Direction.Axis axis = state.getValue(CylinderBlock.AXIS)
+				.axis();
+			if (axis != null)
+				return axis;
+		}
+		// EngineAxis.NONE - this Cylinder is not standing on a Crankshaft at all, so
+		// there is no engine to be aligned with and any answer draws the same picture.
+		// Asking the section below is still worth one try: it is right on the tick a
+		// Cylinder is placed, before updateShape has run.
 		CrankshaftBlockEntity crankshaft = getCrankshaft();
 		return crankshaft == null ? Direction.Axis.X : crankshaft.getAxis();
 	}

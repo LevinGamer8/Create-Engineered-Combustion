@@ -173,10 +173,24 @@ public class EngineWearTests {
 	 * every worn engine and prove nothing about wear.
 	 */
 	static boolean start(Engine engine, int crankTicks) {
+		return start(engine, crankTicks, 32.0F);
+	}
+
+	/**
+	 * The same, turned over at a chosen speed.
+	 *
+	 * <p>32 RPM is Create's Hand Crank and it is what a healthy engine is started on.
+	 * A critically worn four-stroke needs more than that - it has to reach a speed
+	 * that will carry it 720 degrees against nearly double the friction, and start
+	 * kicks alone cannot ratchet it there from 32 - so the worn cases below spin it
+	 * with a motor instead. That is a real answer a player can act on, not a test
+	 * convenience: a tired engine wants bump-starting.
+	 */
+	static boolean start(Engine engine, int crankTicks, float crankRpm) {
 		for (int tick = 0; tick < crankTicks && engine.state.getPhase() != EnginePhase.RUNNING; tick++)
-			engine.tickHeldAt(32.0F);
+			engine.tickHeldAt(crankRpm);
 		for (int tick = 0; tick < 40; tick++)
-			engine.tickHeldAt(32.0F);
+			engine.tickHeldAt(crankRpm);
 		for (int tick = 0; tick < 400; tick++)
 			engine.tickFree();
 		return engine.state.getPhase() == EnginePhase.RUNNING;
@@ -216,7 +230,13 @@ public class EngineWearTests {
 		wornEngineIsHarderToStartButStillStarts();
 		motoredDryEngineWearsBearingsAndNotCombustion();
 		healthyWearIsSlowEnoughToPlayWith();
+		poorLubricationIsTheRealThreat();
+		overspeedIsTheAbuseThatMattersOnGoodOil();
+		combinedAbuseIsWorseThanAnyOnePart();
+		aHealthyEngineIsAFullStrengthEngine();
 		capacityDoesNotChangeEveryTick();
+		aCriticalEngineIdlesBadlyOnPurpose();
+		reportCalibrationTable();
 
 		System.out.println();
 		if (failures > 0) {
@@ -338,11 +358,37 @@ public class EngineWearTests {
 		check("and moves smoothly - no cliff anywhere", largestStep < 1.0E-3F,
 			String.format("largest step %.2e over a 1e-4 change in wear", largestStep));
 
-		// The shape the milestone asks for.
-		check("moderately worn is around 0.90", near(EngineWearMath.compressionEfficiency(0.35F), 0.90F, 0.01F),
-			String.format("%.3f at 0.35 wear", EngineWearMath.compressionEfficiency(0.35F)));
-		check("worn is around 0.81", near(EngineWearMath.compressionEfficiency(0.60F), 0.81F, 0.01F),
-			String.format("%.3f at 0.60 wear", EngineWearMath.compressionEfficiency(0.60F)));
+		// The shape 13.1 asks for: almost nothing at the healthy end, all of it at
+		// the worn end. A GOOD engine must not feel second-hand, and the trap this
+		// guards against is reading 10 % wear as 10 % power loss.
+		float atGood = EngineWearMath.compressionEfficiency(EngineTuning.CONDITION_GOOD_WEAR);
+		float atUsed = EngineWearMath.compressionEfficiency(EngineTuning.CONDITION_USED_WEAR);
+		float atWorn = EngineWearMath.compressionEfficiency(EngineTuning.CONDITION_WORN_WEAR);
+		float atPoor = EngineWearMath.compressionEfficiency(EngineTuning.CONDITION_POOR_WEAR);
+		float atCritical = EngineWearMath.compressionEfficiency(EngineTuning.CONDITION_CRITICAL_WEAR);
+
+		check("a GOOD engine is essentially at full compression", atGood >= 0.98F,
+			String.format("%.4f at the GOOD boundary", atGood));
+		check("a USED engine has lost only a little", atUsed >= 0.94F && atUsed < atGood,
+			String.format("%.4f at the USED boundary", atUsed));
+		check("a WORN engine has lost something clearly noticeable", atWorn <= 0.92F && atWorn >= 0.85F,
+			String.format("%.4f at the WORN boundary", atWorn));
+		check("a POOR engine is badly down", atPoor <= 0.85F && atPoor >= 0.78F,
+			String.format("%.4f at the POOR boundary", atPoor));
+		check("and a CRITICAL one is severely down", atCritical <= 0.75F,
+			String.format("%.4f at the CRITICAL boundary", atCritical));
+
+		// The curve must accelerate: each band costs more than the one before it, or
+		// the loss is really linear wearing a quadratic's clothes.
+		float goodCost = 1.0F - atGood;
+		float usedCost = atGood - atUsed;
+		float wornCost = atUsed - atWorn;
+		float poorCost = atWorn - atPoor;
+		float criticalCost = atPoor - atCritical;
+		check("and every band costs more compression than the one before it",
+			goodCost < usedCost && usedCost < wornCost && wornCost < poorCost && poorCost < criticalCost,
+			String.format("%.4f < %.4f < %.4f < %.4f < %.4f", goodCost, usedCost, wornCost, poorCost,
+				criticalCost));
 
 		// J. The floor is a real floor, and it is where it was designed to be.
 		float atLimit = EngineWearMath.compressionEfficiency(1.0F);
@@ -394,10 +440,26 @@ public class EngineWearTests {
 		check("cylinders: normal < low < dry", normalBore < lowBore && lowBore < dryBore,
 			String.format("%.3e < %.3e < %.3e", normalBore, lowBore, dryBore));
 
-		check("running dry is severe rather than merely worse", dry / normal >= 25.0F,
-			String.format("%.0fx normal", dry / normal));
-		check("but not instantly destructive - a dry engine survives minutes, not seconds",
-			dry / normal <= 40.0F, String.format("%.0fx normal", dry / normal));
+		// LOW is a clear step, not a rounding error, and DRY is a different league
+		// again. The absolute multipliers are large because the healthy baseline is
+		// tiny; what matters is the ORDER and the resulting lifetimes, both checked
+		// against real durations below and in section O.
+		check("low oil is clearly worse than normal, not marginally", low / normal >= 10.0F,
+			String.format("%.0fx normal", low / normal));
+		check("and still short of total failure", low / normal <= 25.0F,
+			String.format("%.0fx normal", low / normal));
+		check("running dry is dramatically worse than merely low", dry / low >= 20.0F,
+			String.format("%.0fx low oil", dry / low));
+
+		// The bound that actually matters: a brief mistake must cost nothing a
+		// player could ever see. Thirty seconds of an empty sump, at the engine's
+		// own dry top speed, must not move it out of PRISTINE.
+		float thirtyDrySeconds = EngineWearMath.bearingWearPerRevolution(LubricationState.DRY, 111.0F, 0.0F)
+			* 111.0F * 0.5F;
+		check("but a brief dry moment is still forgiven",
+			WearCondition.of(thirtyDrySeconds) == WearCondition.PRISTINE,
+			String.format("%.5f wear -> %s after thirty dry seconds", thirtyDrySeconds,
+				WearCondition.of(thirtyDrySeconds)));
 
 		// And through a real engine: the same run, three oil states.
 		float dryWear = runAndMeasureBearingWear(LubricationState.DRY);
@@ -424,7 +486,8 @@ public class EngineWearTests {
 		float unfiltered = EngineWearMath.cylinderWearPerRevolution(LubricationState.NORMAL, rpm, 0.0F, false);
 		check("an unfiltered cylinder wears faster", filtered < unfiltered,
 			String.format("%.3e < %.3e", filtered, unfiltered));
-		check("by the intended several-times factor", near(unfiltered / filtered, 4.0F, 0.01F),
+		check("by the intended several-times factor",
+			unfiltered / filtered >= 5.0F && unfiltered / filtered <= 10.0F,
 			String.format("%.1fx", unfiltered / filtered));
 
 		float filteredBurn = EngineWearMath.cylinderWearPerCombustion(LubricationState.NORMAL, rpm, 0.0F, true);
@@ -496,24 +559,73 @@ public class EngineWearTests {
 		check("and nothing exactly at it", EngineWearMath.overspeedFraction(rated) == 0.0F, "0 at the rating");
 
 		// Continuity, sampled finely across the join and well past it.
-		float previous = EngineWearMath.rpmWearFactor(rated - 20.0F);
-		float largestStep = 0.0F;
-		for (int step = 1; step <= 40000; step++) {
-			float rpm = rated - 20.0F + step * 0.01F;
+		//
+		// The property being asserted is that the factor never JUMPS: between two
+		// speeds 0.01 RPM apart it may only move by what the curve's own steepness
+		// there allows. A cliff would blow straight through that bound; a merely
+		// steep quadratic cannot.
+		//
+		// Deliberately not a second-difference test. The curve has one harmless kink
+		// - the stress term stops growing where it clamps at the rating, so the slope
+		// steps DOWN by about 0.0036 per RPM exactly as the overspeed term starts
+		// from zero slope. That is a change of steepness in the player's favour, not
+		// a discontinuity in the wear rate, and the value either side of the rating
+		// is smooth to seven digits. Sampling is capped a little past Create's 256
+		// RPM ceiling because beyond that the factor is large enough that float ULP
+		// noise, not the curve, would be what a fine-grained test measured.
+		float sampleStep = 0.01F;
+		float from = rated - 20.0F;
+		float to = 300.0F;
+		int samples = Math.round((to - from) / sampleStep);
+		float previous = EngineWearMath.rpmWearFactor(from);
+		float worstExcess = 0.0F;
+		float worstAt = from;
+		for (int step = 1; step <= samples; step++) {
+			float rpm = from + step * sampleStep;
 			float now = EngineWearMath.rpmWearFactor(rpm);
-			largestStep = Math.max(largestStep, Math.abs(now - previous));
+			// The steepest the curve can analytically be over this pair, plus a few
+			// ULP of headroom for the float arithmetic itself.
+			float slope = 2.0F * EngineTuning.OVERSPEED_WEAR_COEFFICIENT
+				* EngineWearMath.overspeedFraction(rpm) / EngineTuning.RATED_CONTINUOUS_RPM
+				+ 2.0F * EngineTuning.RPM_STRESS_COEFFICIENT / EngineTuning.RATED_CONTINUOUS_RPM;
+			float allowed = slope * sampleStep + 8.0F * Math.ulp(now);
+			float excess = Math.abs(now - previous) - allowed;
+			if (excess > worstExcess) {
+				worstExcess = excess;
+				worstAt = rpm;
+			}
 			previous = now;
 		}
-		check("the factor is continuous through the rating and beyond", largestStep < 0.01F,
-			String.format("largest step %.5f over a 0.01 RPM change", largestStep));
+		check("the factor never jumps, through the rating or beyond it", worstExcess <= 0.0F,
+			String.format("%d samples from %.0f to %.0f RPM, worst overshoot %.3e at %.2f RPM", samples, from,
+				to, Math.max(worstExcess, 0.0F), worstAt));
 
-		// A one-RPM excursion must cost essentially nothing.
+		// And the value itself is smooth across the join, which is the statement the
+		// kink above could otherwise be mistaken for breaking.
+		float justUnder = EngineWearMath.rpmWearFactor(rated - 0.01F);
+		float justOver = EngineWearMath.rpmWearFactor(rated + 0.01F);
+		check("and it is smooth to either side of the rating itself",
+			Math.abs(justOver - justUnder) < 1.0E-4F,
+			String.format("%.7f just under, %.7f just over", justUnder, justOver));
+
+		// A one-RPM excursion must cost essentially nothing. Stated as a fraction,
+		// because that is what "essentially nothing" means when the baseline moves:
+		// half a percent more wear for a whole RPM over the rating.
 		float atRating = EngineWearMath.rpmWearFactor(rated);
 		float oneOver = EngineWearMath.rpmWearFactor(rated + 1.0F);
-		check("one RPM over the rating is not a cliff", oneOver - atRating < 0.001F,
-			String.format("%.5f -> %.5f", atRating, oneOver));
+		check("one RPM over the rating is not a cliff", oneOver / atRating < 1.005F,
+			String.format("%.5f -> %.5f, %.3f%% more", atRating, oneOver, (oneOver / atRating - 1.0F) * 100.0F));
 
-		// But sustained overspeed genuinely is the fastest way to ruin an engine.
+		// Nor is a governor ripple. The engine may legitimately overshoot its target
+		// on the way up, all the way to its own MAX_RPM, and that must not be a
+		// meaningful cost either.
+		float atGovernorCeiling = EngineWearMath.rpmWearFactor(EngineTuning.MAX_RPM);
+		check("nor is the engine's own overshoot ceiling", atGovernorCeiling / atRating < 1.5F,
+			String.format("%.3fx at the engine's own %.0f RPM limit", atGovernorCeiling / atRating,
+				EngineTuning.MAX_RPM));
+
+		// But sustained overspeed genuinely is the fastest way to ruin an engine, and
+		// after the rebalance it is the ONLY way to ruin a well-oiled one.
 		float atCreateCeiling = EngineWearMath.rpmWearFactor(256.0F);
 		check("Create's default ceiling is several times as hard on it", atCreateCeiling > 3.0F,
 			String.format("%.2fx at 256 RPM", atCreateCeiling));
@@ -733,12 +845,22 @@ public class EngineWearTests {
 		}
 		check("and it grows with lost compression rather than switching on", monotone, "sampled 101 points");
 
-		// The engine itself. Everything at the service limit - bearings and bores -
-		// and it must still catch and still keep running afterwards, at idle and flat
-		// out alike. Badly, which is the point: it limps at about 35 RPM where a
-		// healthy engine idles at 64.
-		Engine criticalIdling = worstEngine();
-		check("even a critically worn engine still catches", start(criticalIdling, 20 * 60),
+		// The engine itself. Everything at the service limit - bearings and bores - and
+		// it must still catch and still keep running afterwards. Badly, which is the
+		// point.
+		//
+		// MILESTONE 15B MOVED ONE OF THESE, AND ONLY ONE. Average combustion torque per
+		// revolution is unchanged - a four-stroke fires half as often into twice the
+		// impulse - so every equilibrium below is exactly where 13.1 measured it. What
+		// changed is that a cylinder now coasts three strokes between bangs instead of
+		// one, and a critically worn SINGLE settles at about 32 RPM, which is not fast
+		// enough to carry it 720 degrees against 1.8x friction. So it will no longer
+		// idle: it needs throttle, and it needs more than a hand crank to start. That is
+		// what a completely worn-out single-cylinder four-stroke does, it is the one
+		// corner of the wear model the conversion reaches, and every multi-cylinder
+		// engine still idles at the service limit because its gap is shorter.
+		Engine criticalIdling = worstEngine(2);
+		check("even a critically worn engine still catches", start(criticalIdling, 20 * 90, 96.0F),
 			criticalIdling.state.getPhase() + " after cranking");
 		for (int tick = 0; tick < 20 * 30; tick++)
 			criticalIdling.tickFree();
@@ -748,25 +870,60 @@ public class EngineWearTests {
 		check("though far slower than a healthy engine's 64", criticalIdling.state.getSimulatedRpm() < 50.0F,
 			String.format("%.1f RPM", criticalIdling.state.getSimulatedRpm()));
 
-		Engine criticalWorking = worstEngine();
+		// The single at the very limit: no idle, but throttle still brings it to life.
+		// It genuinely will not hand-crank any more, which is the observable half of
+		// the same fact and is worth stating rather than leaving implied.
+		Engine handCranked = worstEngine();
+		handCranked.throttle = 1.0F;
+		check("a critically worn single will no longer start on a hand crank",
+			!start(handCranked, 20 * 90, 32.0F), handCranked.state.getPhase() + " after 90 s of cranking");
+
+		Engine criticalSingle = worstEngine();
+		criticalSingle.throttle = 1.0F;
+		start(criticalSingle, 20 * 90, 96.0F);
+		for (int tick = 0; tick < 20 * 30; tick++)
+			criticalSingle.tickFree();
+		check("a critically worn SINGLE will not idle, but throttle runs it",
+			criticalSingle.state.getPhase() == EnginePhase.RUNNING
+				&& criticalSingle.state.getSimulatedRpm() > 100.0F,
+			String.format("%.1f RPM flat out", criticalSingle.state.getSimulatedRpm()));
+
+		Engine criticalWorking = worstEngine(4);
 		criticalWorking.throttle = 1.0F;
-		start(criticalWorking, 20 * 60);
+		start(criticalWorking, 20 * 90, 96.0F);
 		for (int tick = 0; tick < 20 * 30; tick++)
 			criticalWorking.tickFree();
 		check("and opening the throttle still pulls it up", criticalWorking.state.getPhase() == EnginePhase.RUNNING
 			&& criticalWorking.state.getSimulatedRpm() > 100.0F,
 			String.format("%.1f RPM flat out", criticalWorking.state.getSimulatedRpm()));
 
+		// Graceful all the way down. The only cliff in the model is the single at the
+		// absolute limit above; everything short of it degrades smoothly, which is what
+		// makes wear something a player watches happen rather than trips over.
+		Engine nearlyWorn = new Engine(1, 400000, LubricationState.NORMAL);
+		java.util.Arrays.fill(nearlyWorn.pistonWear, 0.875F);
+		java.util.Arrays.fill(nearlyWorn.bearingWear, 0.875F);
+		start(nearlyWorn, 20 * 90, 96.0F);
+		for (int tick = 0; tick < 20 * 30; tick++)
+			nearlyWorn.tickFree();
+		check("a single one step short of the limit still idles",
+			nearlyWorn.state.getPhase() == EnginePhase.RUNNING && nearlyWorn.state.getSimulatedRpm() > 30.0F,
+			String.format("%.1f RPM at 87.5 %% wear", nearlyWorn.state.getSimulatedRpm()));
+
 		// The whole point of the milestone: this is recoverable by fitting new parts.
 		Engine repaired = worstEngine();
 		java.util.Arrays.fill(repaired.pistonWear, 0.0F);
 		java.util.Arrays.fill(repaired.bearingWear, 0.0F);
-		start(repaired, 20 * 60);
-		for (int tick = 0; tick < 20 * 30; tick++)
+		start(repaired, 20 * 90, 96.0F);
+		float total = 0.0F;
+		for (int tick = 0; tick < 400; tick++) {
 			repaired.tickFree();
+			total += repaired.state.getSimulatedRpm();
+		}
+		// Averaged: a four-stroke single swings about 15 RPM peak to peak at idle.
 		check("and replacing the worn parts restores it completely",
-			near(repaired.state.getSimulatedRpm(), EngineTuning.IDLE_RPM, 4.0F),
-			String.format("%.1f RPM after a rebuild", repaired.state.getSimulatedRpm()));
+			near(total / 400.0F, EngineTuning.IDLE_RPM, 4.0F),
+			String.format("%.1f RPM after a rebuild", total / 400.0F));
 
 		check("a fresh engine catches sooner than a worn one",
 			ticksToCatch(new Engine(1, 400000, LubricationState.NORMAL)) < ticksToCatch(worstEngine()),
@@ -776,7 +933,12 @@ public class EngineWearTests {
 
 	/** Everything this model allows to be wrong with an engine's condition, at once. */
 	static Engine worstEngine() {
-		Engine engine = new Engine(1, 400000, LubricationState.NORMAL);
+		return worstEngine(1);
+	}
+
+	/** The same, for a given number of cylinders. */
+	static Engine worstEngine(int cylinders) {
+		Engine engine = new Engine(cylinders, 400000, LubricationState.NORMAL);
 		java.util.Arrays.fill(engine.pistonWear, 1.0F);
 		java.util.Arrays.fill(engine.bearingWear, 1.0F);
 		return engine;
@@ -835,54 +997,297 @@ public class EngineWearTests {
 
 	/** O. A well-kept engine must not become a maintenance chore. */
 	static void healthyWearIsSlowEnoughToPlayWith() {
-		section("O  A WELL-KEPT ENGINE LASTS TENS OF HOURS");
+		section("O  A WELL-KEPT ENGINE LASTS PRACTICALLY FOREVER");
 
-		// Half throttle under half load: an engine doing real work, looked after.
-		float hoursToLimit = hoursToServiceLimit(EngineTuning.IDLE_RPM * 2.0F, 0.5F, LubricationState.NORMAL, true);
-		check("a looked-after engine doing real work lasts tens of hours", hoursToLimit >= 30.0F,
-			String.format("%.1f hours of continuous running to the service limit", hoursToLimit));
+		// THE CALIBRATION POINT of the 13.1 rebalance: full throttle, half load,
+		// normal oil, Air Filter fitted. An engine doing real work, looked after.
+		float rpm = EngineTuning.FULL_THROTTLE_RPM;
+		float bearing100 = bearingWearOver(rpm, 0.5F, LubricationState.NORMAL, 100.0F);
+		float bearing250 = bearingWearOver(rpm, 0.5F, LubricationState.NORMAL, 250.0F);
+		float piston100 = cylinderWearOver(rpm, 0.5F, LubricationState.NORMAL, true, 100.0F);
+		float piston250 = cylinderWearOver(rpm, 0.5F, LubricationState.NORMAL, true, 250.0F);
 
-		// Idling with nothing hung off it: longer still.
+		check("a hundred hours of real work barely marks the bearings", bearing100 <= 0.05F,
+			String.format("%.4f bearing wear -> %s", bearing100, WearCondition.of(bearing100)));
+		check("nor the bores", piston100 <= 0.05F,
+			String.format("%.4f piston wear -> %s", piston100, WearCondition.of(piston100)));
+		check("two hundred and fifty hours is still a healthy engine", bearing250 <= 0.10F,
+			String.format("%.4f bearing wear -> %s", bearing250, WearCondition.of(bearing250)));
+		check("bores included", piston250 <= 0.10F,
+			String.format("%.4f piston wear -> %s", piston250, WearCondition.of(piston250)));
+
+		// The headline claim, and the one the whole rebalance exists to make true.
+		float hoursToLimit = hoursToServiceLimit(rpm, 0.5F, LubricationState.NORMAL, true);
+		check("major internal replacement is not routine maintenance", hoursToLimit >= 1000.0F,
+			String.format("%.0f hours of continuous running to the service limit", hoursToLimit));
+
+		// Ten and fifty hours - a real playthrough - must be invisible.
+		float bearing10 = bearingWearOver(rpm, 0.5F, LubricationState.NORMAL, 10.0F);
+		float bearing50 = bearingWearOver(rpm, 0.5F, LubricationState.NORMAL, 50.0F);
+		check("ten hours leaves it pristine", WearCondition.of(bearing10) == WearCondition.PRISTINE,
+			String.format("%.4f -> %s", bearing10, WearCondition.of(bearing10)));
+		check("and so does fifty", WearCondition.of(bearing50) == WearCondition.PRISTINE,
+			String.format("%.4f -> %s", bearing50, WearCondition.of(bearing50)));
+
+		// Slower is gentler, monotonically, at every horizon. 64 < 128 < 192.
+		boolean orderedEverywhere = true;
+		for (float hours : new float[] { 10.0F, 50.0F, 100.0F, 250.0F }) {
+			float slow = bearingWearOver(64.0F, 0.5F, LubricationState.NORMAL, hours);
+			float middling = bearingWearOver(128.0F, 0.5F, LubricationState.NORMAL, hours);
+			float fast = bearingWearOver(192.0F, 0.5F, LubricationState.NORMAL, hours);
+			orderedEverywhere &= slow < middling && middling < fast;
+		}
+		check("64 RPM is gentler than 128, which is gentler than 192, at every horizon",
+			orderedEverywhere,
+			String.format("%.4f < %.4f < %.4f at 250 h",
+				bearingWearOver(64.0F, 0.5F, LubricationState.NORMAL, 250.0F),
+				bearingWearOver(128.0F, 0.5F, LubricationState.NORMAL, 250.0F),
+				bearingWearOver(192.0F, 0.5F, LubricationState.NORMAL, 250.0F)));
+
+		// Idling with nothing hung off it is gentler still.
 		float idleHours = hoursToServiceLimit(EngineTuning.IDLE_RPM, 0.0F, LubricationState.NORMAL, true);
 		check("and idling is longer still", idleHours > hoursToLimit,
 			String.format("%.0f hours at idle", idleHours));
 
-		// Thirty minutes of that work must barely register.
-		float halfHour = EngineWearMath.bearingWearPerRevolution(LubricationState.NORMAL,
-			EngineTuning.IDLE_RPM * 2.0F, 0.5F) * EngineTuning.IDLE_RPM * 2.0F * 30.0F;
-		check("half an hour of it leaves the engine pristine",
-			WearCondition.of(halfHour) == WearCondition.PRISTINE,
-			String.format("%.4f wear -> %s", halfHour, WearCondition.of(halfHour)));
+		// USEFUL LOAD IS NOT ABUSE. Flat out against a full load is allowed to be
+		// harder, but it must stay in the same league - an engine doing its job well
+		// must never be within sight of an engine being mistreated.
+		float hardHours = hoursToServiceLimit(rpm, 1.0F, LubricationState.NORMAL, true);
+		check("working it flat out is harder on it", hardHours < hoursToLimit,
+			String.format("%.0f hours flat out under full load", hardHours));
+		check("but full load is work, not abuse - still over a thousand hours", hardHours >= 1000.0F,
+			String.format("%.0f hours", hardHours));
+		check("and never close to what mistreating it costs",
+			hardHours > hoursToServiceLimit(rpm, 1.0F, LubricationState.DRY, true) * 100.0F,
+			String.format("%.0f h loaded against %.2f h dry", hardHours,
+				hoursToServiceLimit(rpm, 1.0F, LubricationState.DRY, true)));
+	}
 
-		// Flat out against a full load is allowed to be substantially shorter, but it
-		// must still be measured in hours.
-		float hardHours = hoursToServiceLimit(EngineTuning.FULL_THROTTLE_RPM, 1.0F, LubricationState.NORMAL, true);
-		check("working it flat out is substantially harder on it", hardHours < hoursToLimit,
-			String.format("%.1f hours flat out under full load", hardHours));
-		check("but still hours rather than minutes", hardHours >= 10.0F, String.format("%.1f hours", hardHours));
+	/** O2. Low oil is a real cost; dry oil is a different thing entirely. */
+	static void poorLubricationIsTheRealThreat() {
+		section("O2  OIL IS WHAT ACTUALLY DECIDES AN ENGINE'S LIFE");
 
-		// Dry is harmful within minutes, and still not instant.
+		float rpm = EngineTuning.FULL_THROTTLE_RPM;
+
+		// LOW. Invisible for seconds, meaningful over a very long run.
+		float lowSeconds = bearingWearOver(rpm, 0.5F, LubricationState.LOW, 3.0F / 3600.0F);
+		check("three seconds of low oil is nothing at all",
+			WearCondition.of(lowSeconds) == WearCondition.PRISTINE,
+			String.format("%.6f -> %s", lowSeconds, WearCondition.of(lowSeconds)));
+		float lowHundred = bearingWearOver(rpm, 0.5F, LubricationState.LOW, 100.0F);
+		float normalHundred = bearingWearOver(rpm, 0.5F, LubricationState.NORMAL, 100.0F);
+		check("but a hundred hours of it is real damage",
+			WearCondition.of(lowHundred).isAtLeast(WearCondition.WORN),
+			String.format("%.4f -> %s, against %.4f -> %s on good oil", lowHundred,
+				WearCondition.of(lowHundred), normalHundred, WearCondition.of(normalHundred)));
+
+		// DRY. Forgiving of a moment, ruinous of an afternoon.
+		float dryFiveMinutes = bearingWearOver(111.0F, 0.0F, LubricationState.DRY, 5.0F / 60.0F);
+		check("five dry minutes is measurable but not yet damage",
+			dryFiveMinutes > 0.0F && WearCondition.of(dryFiveMinutes) == WearCondition.PRISTINE,
+			String.format("%.4f -> %s", dryFiveMinutes, WearCondition.of(dryFiveMinutes)));
 		float dryHours = hoursToServiceLimit(111.0F, 0.0F, LubricationState.DRY, true);
-		check("a dry engine is ruined in a couple of hours, not seconds",
-			dryHours > 0.5F && dryHours < 4.0F, String.format("%.2f hours dry at its own top speed", dryHours));
-		float tenDryMinutes = EngineWearMath.bearingWearPerRevolution(LubricationState.DRY, 111.0F, 0.0F)
-			* 111.0F * 10.0F;
-		float aHealthyHour = EngineWearMath.bearingWearPerRevolution(LubricationState.NORMAL, 111.0F, 0.0F)
-			* 111.0F * 60.0F;
-		check("ten dry minutes cost more than a whole healthy hour", tenDryMinutes > aHealthyHour,
-			String.format("%.4f dry against %.4f oiled", tenDryMinutes, aHealthyHour));
-		float aQuarterHourDry = tenDryMinutes * 1.5F;
-		check("and a quarter of an hour of it has visibly changed the engine",
-			WearCondition.of(aQuarterHourDry).isAtLeast(WearCondition.GOOD),
-			String.format("%.4f wear -> %s after fifteen dry minutes", aQuarterHourDry,
-				WearCondition.of(aQuarterHourDry)));
+		check("but a dry engine left running destroys itself in hours, not days",
+			dryHours > 1.0F && dryHours < 24.0F,
+			String.format("%.1f hours dry at its own top speed", dryHours));
+		check("and never in seconds", dryHours * 3600.0F > 600.0F,
+			String.format("%.0f seconds to the service limit", dryHours * 3600.0F));
 
-		// Unfiltered is meaningful over hours rather than seconds.
-		float filteredBoreHours = cylinderHoursToServiceLimit(EngineTuning.IDLE_RPM * 2.0F, 0.5F, true);
-		float unfilteredBoreHours = cylinderHoursToServiceLimit(EngineTuning.IDLE_RPM * 2.0F, 0.5F, false);
-		check("running unfiltered costs hours of bore life, not seconds",
-			unfilteredBoreHours >= 10.0F && unfilteredBoreHours < filteredBoreHours,
-			String.format("%.0f hours filtered against %.0f unfiltered", filteredBoreHours, unfilteredBoreHours));
+		// The ordering that matters, at a single fixed speed so nothing else moves.
+		float normalRate = EngineWearMath.bearingWearPerRevolution(LubricationState.NORMAL, rpm, 0.5F);
+		float lowRate = EngineWearMath.bearingWearPerRevolution(LubricationState.LOW, rpm, 0.5F);
+		float dryRate = EngineWearMath.bearingWearPerRevolution(LubricationState.DRY, rpm, 0.5F);
+		check("normal is far cheaper than low, and low far cheaper than dry",
+			lowRate / normalRate >= 10.0F && dryRate / lowRate >= 20.0F,
+			String.format("low is %.0fx normal, dry is %.0fx low", lowRate / normalRate, dryRate / lowRate));
+	}
+
+	/** O3. Overspeed is abuse; a governor ripple is not. */
+	static void overspeedIsTheAbuseThatMattersOnGoodOil() {
+		section("O3  OVERSPEED IS ABUSE - RIPPLE IS NOT");
+
+		float rated = EngineTuning.RATED_CONTINUOUS_RPM;
+		float ratedRate = EngineWearMath.bearingWearPerRevolution(LubricationState.NORMAL, rated, 0.5F);
+
+		// A brief excursion, of the size a governor actually produces. A few percent
+		// on the RATE is the right scale for four RPM over - the point is that it is
+		// a few percent and not a few multiples, and that the absolute cost below is
+		// nothing whatsoever.
+		float rippleRate = EngineWearMath.bearingWearPerRevolution(LubricationState.NORMAL, rated + 4.0F, 0.5F);
+		check("a governor ripple costs a few percent, not a multiple", rippleRate / ratedRate < 1.05F,
+			String.format("%.3f%% more wear at %.0f RPM", (rippleRate / ratedRate - 1.0F) * 100.0F, rated + 4.0F));
+
+		// What actually matters: even the engine's own hardest possible overshoot,
+		// sustained for a full minute, must not be measurable against the bands.
+		float aMinuteAtTheCeiling = bearingWearOver(EngineTuning.MAX_RPM, 0.5F, LubricationState.NORMAL,
+			1.0F / 60.0F);
+		check("and a whole minute at the engine's own overshoot ceiling is unmeasurable",
+			aMinuteAtTheCeiling < 1.0E-4F, String.format("%.7f wear after a minute at %.0f RPM",
+				aMinuteAtTheCeiling, EngineTuning.MAX_RPM));
+		check("nowhere near moving a condition band",
+			WearCondition.of(aMinuteAtTheCeiling * 60.0F) == WearCondition.PRISTINE,
+			String.format("still %s after a full hour of it",
+				WearCondition.of(aMinuteAtTheCeiling * 60.0F)));
+
+		// Slight sustained overspeed: some increased wear, and no more than that.
+		float slightly = EngineWearMath.bearingWearPerRevolution(LubricationState.NORMAL, rated * 1.1F, 0.5F);
+		check("slight sustained overspeed costs something real but modest",
+			slightly / ratedRate > 1.1F && slightly / ratedRate < 3.0F,
+			String.format("%.2fx the rate at +10 %%", slightly / ratedRate));
+
+		// Significant overspeed: strongly increasing.
+		float significantly = EngineWearMath.bearingWearPerRevolution(LubricationState.NORMAL, rated * 1.25F, 0.5F);
+		check("significant overspeed climbs steeply", significantly / slightly > 2.0F,
+			String.format("%.2fx the rate at +25 %%, against %.2fx at +10 %%", significantly / ratedRate,
+				slightly / ratedRate));
+
+		// Extreme externally imposed overspeed: the one thing that ruins a
+		// well-lubricated engine within a plausible amount of play.
+		float extremeHours = hoursToServiceLimit(256.0F, 1.0F, LubricationState.NORMAL, true);
+		float healthyHours = hoursToServiceLimit(rated, 0.5F, LubricationState.NORMAL, true);
+		check("and Create's ceiling ruins even a well-oiled engine an order of magnitude sooner",
+			extremeHours < healthyHours / 10.0F,
+			String.format("%.0f hours at 256 RPM against %.0f looked after", extremeHours, healthyHours));
+	}
+
+	/** O4. The worst damage emerges from combinations, and only from combinations. */
+	static void combinedAbuseIsWorseThanAnyOnePart() {
+		section("O4  COMBINED ABUSE IS WORSE THAN ITS PARTS");
+
+		float rated = EngineTuning.RATED_CONTINUOUS_RPM;
+		float baseline = EngineWearMath.bearingWearPerRevolution(LubricationState.NORMAL, rated, 0.5F);
+		float dryOnly = EngineWearMath.bearingWearPerRevolution(LubricationState.DRY, rated, 0.5F);
+		float fastOnly = EngineWearMath.bearingWearPerRevolution(LubricationState.NORMAL, 256.0F, 0.5F);
+		float loadedOnly = EngineWearMath.bearingWearPerRevolution(LubricationState.NORMAL, rated, 1.0F);
+		float everything = EngineWearMath.bearingWearPerRevolution(LubricationState.DRY, 256.0F, 1.0F);
+
+		check("dry and oversped and loaded together is worse than any one of them",
+			everything > dryOnly && everything > fastOnly && everything > loadedOnly,
+			String.format("%.3e against %.3e dry, %.3e fast, %.3e loaded", everything, dryOnly, fastOnly,
+				loadedOnly));
+		check("and worse than the worst of them by a wide margin",
+			everything / Math.max(dryOnly, Math.max(fastOnly, loadedOnly)) > 5.0F,
+			String.format("%.1fx the worst single factor",
+				everything / Math.max(dryOnly, Math.max(fastOnly, loadedOnly))));
+
+		// The feel this has to produce: minutes to tens of minutes, never seconds.
+		float minutesToCritical = 60.0F * EngineTuning.CONDITION_CRITICAL_WEAR
+			/ (everything * 256.0F * 60.0F);
+		check("deliberate all-out abuse ruins an engine in tens of minutes",
+			minutesToCritical > 2.0F && minutesToCritical < 60.0F,
+			String.format("%.1f minutes of dry, oversped, fully loaded running to CRITICAL", minutesToCritical));
+		float fifteenSeconds = everything * 256.0F * 0.25F;
+		check("but fifteen seconds of it still does not destroy anything",
+			WearCondition.of(fifteenSeconds) == WearCondition.PRISTINE,
+			String.format("%.4f -> %s after fifteen seconds", fifteenSeconds,
+				WearCondition.of(fifteenSeconds)));
+	}
+
+	/** O5. A healthy engine is a full-strength engine, and stays in one band. */
+	static void aHealthyEngineIsAFullStrengthEngine() {
+		section("O5  HEALTHY MEANS FULL STRENGTH, AND STAYS THERE");
+
+		// PRISTINE and GOOD must be indistinguishable from new, in both directions.
+		for (float wear : new float[] { 0.0F, 0.05F, EngineTuning.CONDITION_GOOD_WEAR, 0.2F }) {
+			float compression = EngineWearMath.compressionEfficiency(wear);
+			float friction = EngineWearMath.bearingFrictionMultiplier(wear);
+			check(String.format("at %.2f wear the engine is still essentially new", wear),
+				compression >= 0.97F && friction <= 1.05F,
+				String.format("%.4f compression, %.4fx friction", compression, friction));
+		}
+
+		// And a GOOD engine must not churn through condition categories while a
+		// player watches. A hundred hours of ordinary running from the top of
+		// PRISTINE must cross at most one boundary.
+		float from = 0.0F;
+		float to = from + bearingWearOver(EngineTuning.FULL_THROTTLE_RPM, 0.5F, LubricationState.NORMAL, 100.0F);
+		check("a hundred ordinary hours moves it at most one condition band",
+			WearCondition.of(to).ordinal() - WearCondition.of(from).ordinal() <= 1,
+			String.format("%s -> %s over a hundred hours", WearCondition.of(from), WearCondition.of(to)));
+
+		// Through a real engine, not just the curves: a lightly worn engine must
+		// settle at essentially the speed a new one does.
+		Engine fresh = new Engine(1, 400000, LubricationState.NORMAL);
+		fresh.throttle = 1.0F;
+		start(fresh, 20 * 30);
+		Engine good = new Engine(1, 400000, LubricationState.NORMAL);
+		good.throttle = 1.0F;
+		java.util.Arrays.fill(good.bearingWear, EngineTuning.CONDITION_GOOD_WEAR);
+		java.util.Arrays.fill(good.pistonWear, EngineTuning.CONDITION_GOOD_WEAR);
+		start(good, 20 * 30);
+		float freshRpm = fresh.state.getSimulatedRpm();
+		float goodRpm = good.state.getSimulatedRpm();
+		check("and a GOOD engine runs at essentially a new engine's speed",
+			goodRpm >= freshRpm * 0.97F,
+			String.format("%.1f RPM good against %.1f RPM fresh", goodRpm, freshRpm));
+		check("while a WORN one is visibly down on it", wornSettledRpm() < freshRpm * 0.97F,
+			String.format("%.1f RPM worn against %.1f RPM fresh", wornSettledRpm(), freshRpm));
+	}
+
+	/** The speed a WORN engine settles at, for the comparison above. */
+	static float wornSettledRpm() {
+		Engine worn = new Engine(1, 400000, LubricationState.NORMAL);
+		worn.throttle = 1.0F;
+		java.util.Arrays.fill(worn.bearingWear, EngineTuning.CONDITION_POOR_WEAR);
+		java.util.Arrays.fill(worn.pistonWear, EngineTuning.CONDITION_POOR_WEAR);
+		start(worn, 20 * 60);
+		return worn.state.getSimulatedRpm();
+	}
+
+	/**
+	 * A3. The calibration table the milestone asks to be reported, printed rather
+	 * than asserted - the assertions above are what hold the numbers in place, and
+	 * this is what makes them readable in a build log.
+	 */
+	static void reportCalibrationTable() {
+		section("A3  WEAR CALIBRATION TABLE (NORMAL oil, Air Filter fitted)");
+		System.out.println("     fresh engine, continuous running, wear after N hours");
+		System.out.println("     B = crankshaft bearing, P = piston / compression");
+		System.out.println();
+		System.out.println("      RPM   load        10 h      50 h     100 h     250 h   condition at 250 h");
+		for (float rpm : new float[] { 64.0F, 128.0F, 192.0F }) {
+			for (float load : new float[] { 0.0F, 0.5F, 1.0F }) {
+				StringBuilder bearings = new StringBuilder(String.format("     %4.0f   %3.0f%%   B", rpm, load * 100));
+				StringBuilder pistons = new StringBuilder("                  P");
+				for (float hours : new float[] { 10.0F, 50.0F, 100.0F, 250.0F }) {
+					bearings.append(String.format("%10.4f", bearingWearOver(rpm, load, LubricationState.NORMAL, hours)));
+					pistons.append(String.format("%10.4f",
+						cylinderWearOver(rpm, load, LubricationState.NORMAL, true, hours)));
+				}
+				bearings.append("   ")
+					.append(WearCondition.of(bearingWearOver(rpm, load, LubricationState.NORMAL, 250.0F)));
+				pistons.append("   ")
+					.append(WearCondition.of(cylinderWearOver(rpm, load, LubricationState.NORMAL, true, 250.0F)));
+				System.out.println(bearings);
+				System.out.println(pistons);
+			}
+		}
+		System.out.println();
+		System.out.printf("     service limit at 192 RPM / 50%% load:  %.0f h bearings, %.0f h pistons%n",
+			hoursToServiceLimit(192.0F, 0.5F, LubricationState.NORMAL, true),
+			cylinderHoursToServiceLimit(192.0F, 0.5F, true));
+		System.out.printf("     unfiltered pistons, same conditions:  %.0f h to the service limit%n",
+			cylinderHoursToServiceLimit(192.0F, 0.5F, false));
+		System.out.printf("     sustained LOW oil, same conditions:   %.0f h to the service limit%n",
+			hoursToServiceLimit(192.0F, 0.5F, LubricationState.LOW, true));
+		System.out.printf("     sustained DRY, engine's own dry speed: %.1f h to the service limit%n",
+			hoursToServiceLimit(111.0F, 0.0F, LubricationState.DRY, true));
+		System.out.printf("     dry + 256 RPM + full load:             %.1f min to CRITICAL%n",
+			60.0F * EngineTuning.CONDITION_CRITICAL_WEAR
+				/ (EngineWearMath.bearingWearPerRevolution(LubricationState.DRY, 256.0F, 1.0F) * 256.0F * 60.0F));
+	}
+
+	/** Bearing wear a fresh engine accumulates over N hours at fixed conditions. */
+	static float bearingWearOver(float rpm, float load, LubricationState lubrication, float hours) {
+		return EngineWearMath.bearingWearPerRevolution(lubrication, rpm, load) * rpm * 60.0F * hours;
+	}
+
+	/** The same for a firing cylinder, which pays both the motion and the combustion rate. */
+	static float cylinderWearOver(float rpm, float load, LubricationState lubrication, boolean filtered,
+		float hours) {
+		float perRevolution = EngineWearMath.cylinderWearPerRevolution(lubrication, rpm, load, filtered)
+			+ EngineWearMath.cylinderWearPerCombustion(lubrication, rpm, load, filtered);
+		return perRevolution * rpm * 60.0F * hours;
 	}
 
 	/** Hours of continuous running at these conditions before the bearings hit the limit. */
@@ -897,6 +1302,158 @@ public class EngineWearTests {
 		float perRevolution = EngineWearMath.cylinderWearPerRevolution(LubricationState.NORMAL, rpm, load, filtered)
 			+ EngineWearMath.cylinderWearPerCombustion(LubricationState.NORMAL, rpm, load, filtered);
 		return 1.0F / (perRevolution * rpm * 60.0F);
+	}
+
+	/**
+	 * A14. A critically worn engine cannot hold a normal idle. That is a physical
+	 * result, not a bug, and this is the test that says so.
+	 *
+	 * <p>The milestone asks explicitly that this behaviour NOT be "fixed" if it
+	 * emerges from the torque and friction model - a worn-out engine that idles
+	 * badly, stalls under load and needs throttle to stay alive is exactly right -
+	 * but that it be checked for the artifacts a numerical model could produce
+	 * instead: dithering around zero, a locked speed, generation while stalled, or
+	 * spontaneous reversal. So each of those is checked here, and the behaviour is
+	 * pinned as intended.
+	 *
+	 * <p>Speeds are averaged over a window rather than sampled. An idling engine
+	 * has a real ripple between power strokes - a four-stroke swings a good deal
+	 * between them - so a single instantaneous reading is noise, and comparing two of
+	 * them would be a flaky test rather than a physical claim.
+	 *
+	 * <p><b>Run on a twin since Milestone 15B.</b> The claim being pinned is "a worn
+	 * engine is weak, not locked", and it holds for every engine the mod builds. The
+	 * one exception is a <i>single</i> at the absolute service limit, which settles
+	 * below the speed that would carry it 540 degrees to its next bang and therefore
+	 * stops rather than limping - checked on its own terms in A13 rather than made the
+	 * subject of a section about graceful degradation.
+	 */
+	static void aCriticalEngineIdlesBadlyOnPurpose() {
+		section("A14  A CRITICAL ENGINE IDLES BADLY, AND THAT IS THE POINT");
+
+		float freshIdle = meanIdleRpm(0.0F, 0.0F, 0.0F, 2);
+		float criticalIdle = meanIdleRpm(1.0F, 0.0F, 0.0F, 2);
+		check("a fresh engine idles at about its design idle speed",
+			near(freshIdle, EngineTuning.IDLE_RPM, EngineTuning.IDLE_RPM * 0.15F),
+			String.format("%.1f RPM against a %.0f RPM design idle", freshIdle, EngineTuning.IDLE_RPM));
+		check("a critical one idles far slower, but is still running", criticalIdle < freshIdle * 0.6F
+			&& criticalIdle > 0.0F, String.format("%.1f RPM", criticalIdle));
+
+		// It stalls under a load a healthy engine shrugs off - the symptom the
+		// milestone describes, and the reason throttle stops being optional.
+		Engine criticalLoaded = settled(1.0F, 0.0F, 1.0F, 2);
+		Engine freshLoaded = settled(0.0F, 0.0F, 1.0F, 2);
+		check("a healthy engine carries a full load at idle", freshLoaded.state.getPhase() == EnginePhase.RUNNING,
+			String.format("%s at %.1f RPM", freshLoaded.state.getPhase(), freshLoaded.state.getSimulatedRpm()));
+		check("a critical one stalls doing the same thing",
+			criticalLoaded.state.getPhase() != EnginePhase.RUNNING,
+			String.format("%s", criticalLoaded.state.getPhase()));
+
+		// And throttle is what saves it, which is what makes the symptom playable
+		// rather than merely punishing.
+		Engine criticalThrottled = settled(1.0F, 0.5F, 1.0F, 2);
+		check("but throttle keeps it alive under that load",
+			criticalThrottled.state.getPhase() == EnginePhase.RUNNING,
+			String.format("%s at %.1f RPM on half throttle", criticalThrottled.state.getPhase(),
+				criticalThrottled.state.getSimulatedRpm()));
+
+		// THE ARTIFACT CHECKS. None of these may be true of a stalling engine.
+		Engine engine = settled(1.0F, 0.0F, 0.0F, 2);
+		float lowest = Float.MAX_VALUE;
+		float highest = -Float.MAX_VALUE;
+		int reversals = 0;
+		boolean generatedWhileStopped = false;
+		float previous = engine.state.getSimulatedRpm();
+		for (int tick = 0; tick < 20 * 60; tick++) {
+			engine.tickFree();
+			float rpm = engine.state.getSimulatedRpm();
+			lowest = Math.min(lowest, rpm);
+			highest = Math.max(highest, rpm);
+			if (previous > 0.0F && rpm < 0.0F || previous < 0.0F && rpm > 0.0F)
+				reversals++;
+			if (engine.state.getPhase() != EnginePhase.RUNNING && engine.state.isActivelyGenerating())
+				generatedWhileStopped = true;
+			previous = rpm;
+		}
+		check("it never dithers across zero", reversals == 0,
+			String.format("%d sign reversal(s) over a minute, RPM stayed in %.2f..%.2f", reversals, lowest,
+				highest));
+		check("and never turns backwards", lowest >= 0.0F, String.format("lowest %.4f RPM", lowest));
+		check("and never generates while it is not running", !generatedWhileStopped,
+			"generation follows the phase, not the shaft");
+		check("and it is not locked - it still ripples between power strokes", highest - lowest > 1.0F,
+			String.format("%.2f RPM of ripple", highest - lowest));
+
+		// Throttle still does what throttle does, all the way up. A locked engine
+		// would not respond at all.
+		float quarter = meanIdleRpm(1.0F, 0.25F, 0.0F, 2);
+		float half = meanIdleRpm(1.0F, 0.5F, 0.0F, 2);
+		float full = meanIdleRpm(1.0F, 1.0F, 0.0F, 2);
+		check("throttle still raises its speed monotonically",
+			criticalIdle < quarter && quarter < half && half < full,
+			String.format("%.1f / %.1f / %.1f / %.1f RPM at 0, 25, 50, 100 %% throttle", criticalIdle, quarter,
+				half, full));
+
+		// REPAIR RESTORES IT. Wear lives on the parts, so replacing them is simply
+		// the wear going away - and normal idle must come straight back.
+		Engine rebuilt = settled(1.0F, 0.0F, 0.0F, 2);
+		java.util.Arrays.fill(rebuilt.bearingWear, 0.0F);
+		java.util.Arrays.fill(rebuilt.pistonWear, 0.0F);
+		for (int tick = 0; tick < 20 * 90; tick++)
+			rebuilt.tickFree();
+		float rebuiltIdle = meanRpmOver(rebuilt, 20 * 20);
+		check("replacing the worn parts restores a normal idle completely",
+			rebuiltIdle > freshIdle * 0.9F,
+			String.format("%.1f RPM after a rebuild, against %.1f fresh", rebuiltIdle, freshIdle));
+	}
+
+	/** A settled single-cylinder engine at a given wear, throttle and load. */
+	static Engine settled(float wear, float throttle, float load) {
+		return settled(wear, throttle, load, 1);
+	}
+
+	/**
+	 * The same, for a given layout.
+	 *
+	 * <p>The layout matters to exactly one thing, and only at the very limit: how far
+	 * the engine coasts between combustion events. A four-stroke single spends 540
+	 * degrees on stored momentum and a twin 180, so a critically worn single settles
+	 * below the speed that will carry it and stops, while a critically worn twin keeps
+	 * idling. Everything short of the service limit degrades identically.
+	 */
+	static Engine settled(float wear, float throttle, float load, int cylinders) {
+		Engine engine = new Engine(cylinders, 8000000, LubricationState.NORMAL);
+		engine.throttle = throttle;
+		java.util.Arrays.fill(engine.bearingWear, wear);
+		java.util.Arrays.fill(engine.pistonWear, wear);
+		// Spun up by a motor rather than by hand. These tests are about how a worn
+		// engine RUNS, and a critically worn one legitimately needs more than a hand
+		// crank to get going - which is its own check, above, rather than a confound
+		// buried in every measurement below.
+		start(engine, 20 * 60, 96.0F);
+		engine.load = load;
+		for (int tick = 0; tick < 20 * 90; tick++)
+			engine.tickFree();
+		return engine;
+	}
+
+	/** Mean free-running speed once settled - the ripple averaged out. */
+	static float meanIdleRpm(float wear, float throttle, float load) {
+		return meanIdleRpm(wear, throttle, load, 1);
+	}
+
+	/** The same, for a given layout. */
+	static float meanIdleRpm(float wear, float throttle, float load, int cylinders) {
+		return meanRpmOver(settled(wear, throttle, load, cylinders), 20 * 20);
+	}
+
+	static float meanRpmOver(Engine engine, int ticks) {
+		float total = 0.0F;
+		for (int tick = 0; tick < ticks; tick++) {
+			engine.tickFree();
+			total += engine.state.getSimulatedRpm();
+		}
+		return total / ticks;
 	}
 
 	/** P. Microscopic wear must not churn Create's kinetic bookkeeping. */
@@ -928,8 +1485,12 @@ public class EngineWearTests {
 		changes = 0;
 		previous = engine.state.getPublishedCapacityFactor();
 		float startWear = engine.pistonWear[0];
+		// 2000 ticks of this spans most of a cylinder's whole life, which against the
+		// rebalanced - and much gentler - compression curve is what it now takes to
+		// cross several capacity quanta. The old injection rate crossed none of them,
+		// which proved nothing either way.
 		for (int tick = 0; tick < 2000; tick++) {
-			engine.pistonWear[0] = EngineWearMath.clampWear(engine.pistonWear[0] + 5.0E-5F);
+			engine.pistonWear[0] = EngineWearMath.clampWear(engine.pistonWear[0] + 4.0E-4F);
 			engine.tickFree();
 			if (engine.state.getPublishedCapacityFactor() != previous) {
 				changes++;

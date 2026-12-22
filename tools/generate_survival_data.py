@@ -133,6 +133,7 @@ WOOL = tag("minecraft:wool")
 ANDESITE_ALLOY = item("create:andesite_alloy")
 ANDESITE_CASING = item("create:andesite_casing")
 SHAFT = item("create:shaft")
+COGWHEEL = item("create:cogwheel")
 FLUID_PIPE = item("create:fluid_pipe")
 ELECTRON_TUBE = item("create:electron_tube")
 
@@ -216,6 +217,13 @@ RECIPES = {
         {"I": IRON_SHEET},
         me("oil_sump")),
 
+    # Optional, and priced as such: mid-tier copper work, reachable as soon as the
+    # engine that needs it is. Sheets for the tanks, pipes for the core.
+    "crafting/radiator": shaped(
+        ["CCC", "PPP", "CIC"],
+        {"C": COPPER_SHEET, "P": FLUID_PIPE, "I": IRON_SHEET},
+        me("radiator")),
+
     # --- parts that install into the stack ---------------------------------
     # Housing, filter media, clamp.
     "crafting/air_filter": shaped(
@@ -231,6 +239,21 @@ RECIPES = {
         ["C", "Q", "I"],
         {"C": COPPER_INGOT, "Q": QUARTZ, "I": IRON_SHEET},
         me("spark_plug")),
+
+    # The engine's other shaft, and the recipe says so: it is the Crankshaft's own
+    # pattern with the casing swapped for a Cogwheel. That Cogwheel IS the timing
+    # drive - the reason there is no separate Timing Gear item - and swapping it in
+    # for the casing is what makes the two shafts read as a pair rather than as two
+    # unrelated parts at the same tier.
+    #
+    # Same tier as the engine internals, nothing from this mod in it, so it is
+    # craftable before an engine has ever run. That matters: an engine cannot run
+    # without one, and a component gated behind a running engine would be a
+    # circular dependency the player could not break.
+    "crafting/camshaft": shaped(
+        ["AIA", "SCS", "AIA"],
+        {"A": ANDESITE_ALLOY, "I": IRON_SHEET, "S": SHAFT, "C": COGWHEEL},
+        me("camshaft")),
 
     # The expensive one, and deliberately: redstone control is optional
     # automation on an engine that runs perfectly without it, so it is the one
@@ -349,6 +372,13 @@ def fluid_pair(name):
     return [me(name), me("flowing_" + name)]
 
 
+# Every block ECBlocks registers, in registration order. The one list both tags
+# are built from, so a block can never be mineable without a tier or the reverse.
+MINEABLE_BLOCKS = [me(name) for name in (
+    "crankshaft", "cylinder", "flywheel", "carburetor", "oil_sump", "radiator",
+    "oil_shale")]
+
+
 TAGS = {
     "c/tags/fluid/gasoline": {"replace": False, "values": fluid_pair("gasoline")},
     "c/tags/fluid/engine_oil": {"replace": False, "values": fluid_pair("engine_oil")},
@@ -357,16 +387,36 @@ TAGS = {
     f"{NS}/tags/fluid/gasoline": {"replace": False, "values": ["#c:gasoline"]},
     f"{NS}/tags/fluid/engine_oil": {"replace": False, "values": ["#c:engine_oil"]},
     f"{NS}/tags/fluid/crude_oil": {"replace": False, "values": ["#c:crude_oil"]},
+    # What a radiator takes. Not routed through a `c:` tag - see ECFluidTags.COOLANT.
+    f"{NS}/tags/fluid/coolant": {"replace": False, "values": ["minecraft:water", "minecraft:flowing_water"]},
 
-    # Oil Shale needs a pickaxe, and a stone one at that: petroleum should not
-    # be punchable out of the ground. Same tier as iron ore.
+    # EVERY block this mod places, and Oil Shale.
     #
-    # Deliberately NOT in `c:ores`. It drops itself rather than a raw material,
-    # so an ore-doubling mod that saw it in that tag would either duplicate the
-    # block outright or fail to find a smelting result for it. It is a rock that
-    # is processed, not an ore that is refined.
-    "minecraft/tags/block/mineable/pickaxe": {"replace": False, "values": [me("oil_shale")]},
-    "minecraft/tags/block/needs_stone_tool": {"replace": False, "values": [me("oil_shale")]},
+    # THIS LIST IS NOT DECORATION. All of these blocks are registered with
+    # `requiresCorrectToolForDrops()`, and that flag is satisfied by being in a
+    # `mineable/*` tag and nothing else - so a machine block absent from here does
+    # not merely mine slowly. It mines slowly AND DROPS NOTHING, whatever tool is
+    # used, for ever. That is exactly what happened: only Oil Shale was listed, so
+    # a player who mined a Crankshaft, a Cylinder, a Flywheel, a Carburetor or an
+    # Oil Sump destroyed it and got back an empty hand. The loot tables were
+    # correct the whole time and never ran.
+    #
+    # `validate_ux.py` now fails the build if a registered block is missing from
+    # either list below, so this cannot silently drift again.
+    #
+    # Stone tier for all of them: the parts are andesite-and-iron tier, and an
+    # engine is not something a wooden pickaxe should take apart. Deliberately NOT
+    # `needs_iron_tool` - by the time a player can craft a Crankshaft they have
+    # iron anyway, so an iron requirement would gate nothing and only punish
+    # somebody dismantling an engine with the pickaxe they happen to be holding.
+    #
+    # Oil Shale is here for its own reason: petroleum should not be punchable out
+    # of the ground. It is deliberately NOT in `c:ores` - it drops itself rather
+    # than a raw material, so an ore-doubling mod that saw it in that tag would
+    # either duplicate the block outright or fail to find a smelting result for
+    # it. It is a rock that is processed, not an ore that is refined.
+    "minecraft/tags/block/mineable/pickaxe": {"replace": False, "values": MINEABLE_BLOCKS},
+    "minecraft/tags/block/needs_stone_tool": {"replace": False, "values": MINEABLE_BLOCKS},
 }
 
 
@@ -376,7 +426,21 @@ TAGS = {
 # Drops itself. There is no silk-touch branch and no fortune branch because
 # there is no raw material to have either about: the block *is* the input to
 # the crusher.
+def drops_itself(name):
+    return {
+        "type": "minecraft:block",
+        "random_sequence": me(f"blocks/{name}"),
+        "pools": [{
+            "rolls": 1.0,
+            "bonus_rolls": 0.0,
+            "conditions": [{"condition": "minecraft:survives_explosion"}],
+            "entries": [{"type": "minecraft:item", "name": me(name)}],
+        }],
+    }
+
+
 LOOT = {
+    f"{NS}/loot_table/blocks/radiator": drops_itself("radiator"),
     f"{NS}/loot_table/blocks/oil_shale": {
         "type": "minecraft:block",
         "random_sequence": me("blocks/oil_shale"),

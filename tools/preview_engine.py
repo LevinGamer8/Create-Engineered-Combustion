@@ -16,6 +16,14 @@ import zlib
 ASSETS = str(pathlib.Path(__file__).resolve().parents[1]
               / "src/main/resources/assets/engineered_combustion")
 CRANK_AXIS_Y, CRANK_R, ROD_L = 8.0, 3.0, 14.5
+# Must match the same names in tools/generate_engine_models.py and, for the
+# swing, CamshaftTiming.ROCKER_MAX_SWING_DEGREES in the Java.
+CAM_CY, CAM_CZ = 4.5, -0.9
+TIMING_DRIVE_R, TIMING_CAM_R = 1.5, 3.0
+TIMING_DRIVE_CY, TIMING_DRIVE_CZ = CAM_CY + TIMING_DRIVE_R + TIMING_CAM_R, CAM_CZ
+VALVE_X = (5.0, 11.0)
+ROCKER_PIVOT_Y, ROCKER_PIVOT_Z = 19.9, 0.2
+ROCKER_SWING = 11.5
 
 
 # --------------------------------------------------------------------------- png
@@ -66,12 +74,20 @@ def write_png(path, buf, W, H):
 
 
 TEXCACHE = {}
+# PREVIEW_PACK=realistic_256 renders with one of the built-in resource packs on
+# top, falling back to the mod's own sprite wherever the pack has none.
+PACK = os.environ.get("PREVIEW_PACK")
+PACK_TEX = (os.path.join(os.path.dirname(os.path.dirname(ASSETS)), "resourcepacks", PACK,
+                         "assets/engineered_combustion/textures") if PACK else None)
 
 
 def tex(ref):
     name = ref.split(":", 1)[1]
     if name not in TEXCACHE:
-        TEXCACHE[name] = read_png(os.path.join(ASSETS, "textures", name + ".png"))
+        path = os.path.join(ASSETS, "textures", name + ".png")
+        if PACK_TEX and os.path.exists(os.path.join(PACK_TEX, name + ".png")):
+            path = os.path.join(PACK_TEX, name + ".png")
+        TEXCACHE[name] = read_png(path)
     return TEXCACHE[name]
 
 
@@ -195,41 +211,213 @@ def rod_swing(theta_deg):
     return math.asin(CRANK_R * math.sin(math.radians(theta_deg)) / ROD_L)
 
 
-def assemble(theta, with_carb=True, flywheel=True, spark_plug=True):
+# WHERE EACH CYLINDER'S THROW SITS, in degrees, and it is no longer an even
+# division. Since Milestone 15B the engine is a four-stroke, so crank geometry
+# and firing order are different questions: an inline-4's throws are 0/180/180/0
+# - the flat-plane crank, cylinders 1 and 4 moving together against 2 and 3 -
+# and it fires 1-3-4-2. Must match EngineTuning.cylinderPhaseOffsetDegrees.
+THROWS = {1: (0.0,), 2: (0.0, 180.0), 3: (0.0, 120.0, 240.0),
+          4: (0.0, 180.0, 180.0, 0.0)}
+
+# ... and where each sits in the 720-degree CYCLE, which is what the valve gear
+# follows. The negation of the ignition offset, exactly as
+# FourStrokeFiringOrder.cyclePhaseOffsetDegrees computes it.
+CYCLE_OFFSETS = {1: (0.0,), 2: (0.0, 540.0), 3: (0.0, 480.0, 240.0),
+                 4: (0.0, 180.0, 540.0, 360.0)}
+
+
+def phase_offset(index, count):
+    return THROWS[count][index]
+
+
+def cycle_offset(index, count):
+    return CYCLE_OFFSETS[count][index]
+
+
+# --------------------------------------------------------------------- valves
+# The same arithmetic ValveTiming and CamshaftTiming run in the Java, so what is
+# rendered here is what the game draws rather than an impression of it.
+VALVE_LIFT = 1.1
+INTAKE_OPEN, EXHAUST_OPEN = 540.0, 360.0
+STROKE = 180.0
+
+
+def lift_curve(progress):
+    if progress <= 0.0 or progress >= 1.0:
+        return 0.0
+    return (1.0 - math.cos(2.0 * math.pi * progress)) / 2.0
+
+
+def valve_lift(cycle_angle, open_angle):
+    since = (cycle_angle - open_angle) % 720.0
+    if since >= STROKE:
+        return 0.0
+    return lift_curve(since / STROKE)
+
+
+class Placer:
+    """Puts a model where the game would, for an engine along either axis.
+
+    Along X this is the identity the previewer always applied. Along Z it is the
+    game's own two transforms, kept apart on purpose because they are different
+    mechanisms: a BAKED block model is turned by the blockstate's "y": 90, which
+    carries (x, z) to (16 - z, x); a PARTIAL is not turned at all, so the
+    renderer picks the _z model and turns its offset itself - the same quarter
+    turn, (dx, dz) to (-dz, dx), which is what EngineValvetrain.flankOffset does.
+    Rendering a Z engine from a camera turned back by a quarter must therefore
+    give the X engine's picture, and the day it does not, one of the two
+    pipelines has drifted - which is how the mirrored valve gear was found.
+    """
+
+    def __init__(self, axis):
+        self.axis = axis
+
+    def block(self, index, y):
+        return (index * 16, y, 0) if self.axis == "x" else (0, y, index * 16)
+
+    def baked(self, path, index, y):
+        origin = self.block(index, y)
+        if self.axis == "x":
+            return quads_of(path, mk_xform(origin))
+
+        def f(point, vector=False):
+            x, py, z = point
+            if vector:
+                return (-z, py, x)
+            return (16.0 - z + origin[0], py + origin[1], x + origin[2])
+        return quads_of(path, f)
+
+    def partial(self, stem, index, y, offset=(0.0, 0.0, 0.0), angle=0.0, suffix=True):
+        ox, oy, oz = self.block(index, y)
+        dx, dy, dz = offset
+        if self.axis == "z":
+            dx, dz = -dz, dx
+        name = f"block/{stem}_{self.axis}.json" if suffix else f"block/{stem}.json"
+        return quads_of(name, mk_xform((ox + dx, oy + dy, oz + dz), pivot=(8, 8, 8),
+                                       angle=angle, axis=self.axis))
+
+
+def section(theta, index, count, carburetor, sump, spark_plug=True, axis="x"):
+    """One bay of an engine: crankcase, throw, bore, and whatever is bolted on.
+
+    `index` and `count` pick the same block state variants the game would: which
+    way the run continues decides the crankcase's seam geometry and which share
+    of the shared intake manifold this cylinder carries.
+    """
+    at = Placer(axis)
+    back, ahead = index > 0, index < count - 1
+    angle = theta + phase_offset(index, count)
     q = []
-    q += quads_of("block/crankshaft.json", mk_xform())
-    q += quads_of("block/crank_assembly_x.json",
-                  mk_xform(pivot=(8, 8, 8), angle=math.radians(theta), axis="x"))
-    q += quads_of("block/cylinder.json", mk_xform((0, 16, 0)))
-    # Its own model since it became an installable component, and drawn here for
-    # the same reason the block entity renderer draws it: a preview of a finished
-    # engine is a preview of one with a plug in it.
+    q += at.baked("block/crankshaft_joined.json" if back else "block/crankshaft.json", index, 0)
+    q += at.partial("crank_assembly", index, 0, angle=math.radians(angle))
+    # THE VALVE GEAR. The camshaft turns at half crank speed about its own
+    # centreline; each pushrod rides its lobe; each rocker swings by the lift its
+    # pushrod gave it; each valve is pushed down by the same amount. Every one of
+    # them is a function of the ONE cycle angle, which is why they cannot drift
+    # from the piston below them.
+    cycle = (theta + cycle_offset(index, count)) % 720.0
+    # Translate onto the real axis, THEN turn about the block centre - which is
+    # exactly the pair CrankshaftRenderer applies, in the same order, because
+    # Create's rotateCentered can only pivot about the block's own centre.
+    # The first section carries the timing drive. One per engine, at the free
+    # end, opposite the flywheel.
+    q += at.partial("camshaft_running_drive" if index == 0 else "camshaft_running", index, 0,
+                    (0.0, CAM_CY - 8.0, CAM_CZ - 8.0), math.radians(cycle / 2.0))
+    if index == 0:
+        # NEGATED, and that is not a fudge: meshing gears turn in opposite senses,
+        # so a drive gear drawn the same way round as the wheel it drives would be
+        # visibly impossible at the one place a player looks - where the teeth
+        # meet. Its speed is still exactly the crank's.
+        q += at.partial("timing_gear", index, 0,
+                        (0.0, TIMING_DRIVE_CY - 8.0, TIMING_DRIVE_CZ - 8.0), math.radians(-angle))
+        q += at.partial("timing_case", index, 0)
+    lifts = (valve_lift(cycle, INTAKE_OPEN), valve_lift(cycle, EXHAUST_OPEN))
+    cylinder = "block/cylinder.json"
+    if back and ahead:
+        cylinder = "block/cylinder_manifold_both.json"
+    elif back:
+        cylinder = "block/cylinder_manifold_negative.json"
+    elif ahead:
+        cylinder = "block/cylinder_manifold_positive.json"
+    q += at.baked(cylinder, index, 16)
     if spark_plug:
-        q += quads_of("block/spark_plug.json", mk_xform((0, 16, 0)))
-    wl = wrist_local(theta)
-    q += quads_of("block/piston_head.json", mk_xform((0, 16 + wl - 8.0, 0)))
-    q += quads_of("block/connecting_rod_x.json",
-                  mk_xform((0, 16 + wl - 8.0, 0), pivot=(8, 8, 8),
-                           angle=rod_swing(theta), axis="x"))
-    if with_carb:
-        q += quads_of("block/carburetor.json", mk_xform((0, 32, 0)))
+        q += at.partial("spark_plug", index, 16)
+    wl = wrist_local(angle)
+    q += at.partial("piston_head", index, 16, (0.0, wl - 8.0, 0.0), suffix=False)
+    q += at.partial("connecting_rod", index, 16, (0.0, wl - 8.0, 0.0), rod_swing(angle))
+    for valve_x, lift, valve in zip(VALVE_X, lifts, ("intake_valve", "exhaust_valve")):
+        offset = valve_x - 8.0
+        q += at.partial("pushrod", index, 16, (offset, lift * VALVE_LIFT, 0.0))
+        q += at.partial("rocker", index, 16,
+                        (offset, ROCKER_PIVOT_Y - 8.0, ROCKER_PIVOT_Z - 8.0),
+                        math.radians(-lift * ROCKER_SWING))
+        q += at.partial(valve, index, 16, (offset, -lift * VALVE_LIFT, 0.0))
+    if carburetor:
+        q += at.baked("block/carburetor.json", index, 32)
+    if sump:
+        q += at.baked("block/oil_sump.json", index, -16)
+    return q
+
+
+def assemble(theta, sections=1, with_carb=True, flywheel=True, spark_plug=True,
+             sump=True, axis="x", radiator=False):
+    """A whole inline-N, laid out exactly as EngineComponents says one is.
+
+    One crankshaft, one Carburetor, one Oil Sump and one Flywheel however many
+    cylinders it has - which is the arrangement the shared intake manifold and
+    the shared crankcase geometry exist to make legible.
+    """
+    q = []
+    for index in range(sections):
+        q += section(theta, index, sections,
+                     carburetor=with_carb and index == 0,
+                     sump=sump and index == 0, spark_plug=spark_plug, axis=axis)
     if flywheel:
-        q += quads_of("block/flywheel_wheel_x.json",
-                      mk_xform((16, 0, 0), pivot=(8, 8, 8),
-                               angle=math.radians(theta), axis="x"))
+        q += Placer(axis).partial("flywheel_wheel", sections, 0, angle=math.radians(theta))
+    if radiator:
+        # Only along x: the Z layout turns the same model by blockstate.
+        q += quads_of("block/radiator.json", mk_xform((-16, 16, 0)))
+        q += quads_of("block/radiator_fan.json",
+                      mk_xform((-16, 16, 0), (8, 8, 8), math.radians(2 * theta)))
     return q
 
 
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else "/tmp/preview"
     os.makedirs(out, exist_ok=True)
-    views = [
-        ("3q", math.radians(-38), math.radians(20)),
-        ("side", math.radians(0), math.radians(4)),
-        ("end", math.radians(-90), math.radians(4)),
-    ]
+    # One picture per inline layout, from the two angles the shared castings
+    # read from: three-quarter for the manifold and the crankcase seams, and
+    # straight down the intake side for how long an inline-4 looks.
+    for sections in (1, 2, 3, 4):
+        span = sections * 16
+        # From the INTAKE side (-Z), which is the side the Carburetor, the air
+        # cleaner, the shared manifold and - since Milestone 15B - the whole
+        # valve gear are on. The three-quarter view is where the cam, the
+        # pushrods and the rocker shaft all read at once, which is the thing
+        # worth checking; the head-on one is how long an inline-4 looks.
+        #
+        # The exhaust side gets two: head-on, for whether the log runs unbroken
+        # from the first port to the stack, and three-quarter, for whether the
+        # header, log and stack read as one hot assembly.
+        for name, yaw, pitch in (("3q", math.radians(38), math.radians(20)),
+                                 ("intake", math.radians(2), math.radians(6)),
+                                 ("exhaust", math.radians(182), math.radians(6)),
+                                 ("exhaust_3q", math.radians(218), math.radians(20))):
+            # One scale for every layout, so the four pictures can be put side
+            # by side and compared: an inline-4 has to look four times as long
+            # as an inline-1, not four times as small.
+            render(assemble(0, sections), 300 + 108 * sections, 520, yaw, pitch,
+                   (span / 2.0, 20, 8), 6.4,
+                   os.path.join(out, f"r{sections}_{name}.png"))
+            print("rendered", f"r{sections}_{name}")
+    # With the optional radiator: its face, and the fan side.
+    for sections, name, yaw in ((1, "front", 55), (1, "fan", -35), (4, "front", 50)):
+        render(assemble(20, sections, radiator=True), 340 + 108 * sections, 520, math.radians(yaw),
+               math.radians(18), (sections * 8 - 8, 20, 8), 7.0,
+               os.path.join(out, f"r{sections}_radiator_{name}.png"))
+        print("rendered", f"r{sections}_radiator_{name}")
+    # And the inline-1 through a revolution, which is the animation check.
     for theta in (0, 90, 180, 270):
-        for name, yaw, pitch in views:
-            render(assemble(theta), 340, 420, yaw, pitch, (12, 22, 8), 11.0,
-                   os.path.join(out, f"{name}_{theta:03d}.png"))
-            print("rendered", name, theta)
+        render(assemble(theta, 1), 340, 420, math.radians(38), math.radians(20),
+               (10, 22, 6), 11.0, os.path.join(out, f"r1_3q_{theta:03d}.png"))
+        print("rendered", f"r1_3q_{theta:03d}")

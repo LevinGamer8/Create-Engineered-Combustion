@@ -1,0 +1,6 @@
+{
+  "parent": "engineered_combustion:item/crankshaft",
+  "textures": {
+    "web": "engineered_combustion:block/crank_web_used"
+  }
+}

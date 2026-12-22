@@ -68,6 +68,14 @@ public final class ECFluidTags {
 	 */
 	public static final TagKey<Fluid> CRUDE_OIL = tag("crude_oil");
 
+	/**
+	 * Fluids a Radiator accepts. Water, as shipped.
+	 *
+	 * <p>The one tag here that does not go through a {@code c:} tag: a pack that adds
+	 * an antifreeze wants it accepted in this radiator, not declared to be water.
+	 */
+	public static final TagKey<Fluid> COOLANT = tag("coolant");
+
 	private ECFluidTags() {
 	}
 

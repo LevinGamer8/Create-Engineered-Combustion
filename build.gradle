@@ -26,8 +26,23 @@ tasks.withType(JavaCompile).configureEach {
     options.release = 21
 }
 
+// Compiled against the mod and everything it is compiled against, and in no jar.
+sourceSets {
+    gameTest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+configurations {
+    gameTestImplementation.extendsFrom implementation
+    gameTestCompileOnly.extendsFrom compileOnly
+    gameTestRuntimeOnly.extendsFrom runtimeOnly
+}
+
 neoForge {
     version = neo_version
+    addModdingDependenciesTo(sourceSets.gameTest)
 
     parchment {
         minecraftVersion = parchment_minecraft_version
@@ -37,6 +52,10 @@ neoForge {
     mods {
         "${mod_id}" {
             sourceSet(sourceSets.main)
+        }
+        // The in-game tests are a mod of their own, loaded by one run only.
+        "${mod_id}_gametest" {
+            sourceSet(sourceSets.gameTest)
         }
     }
 
@@ -49,16 +68,38 @@ neoForge {
 
         client {
             client()
+            loadedMods = [mods."${mod_id}"]
         }
 
         server {
             server()
+            loadedMods = [mods."${mod_id}"]
             gameDirectory = project.file("run/server")
             programArgument("--nogui")
         }
 
+        // Every in-game test on a real server, headless. Exits non-zero if one fails.
+        gameTestServer {
+            type = "gameTestServer"
+            gameDirectory = project.file("run/gametest")
+            sourceSet = sourceSets.gameTest
+            loadedMods = [mods."${mod_id}", mods."${mod_id}_gametest"]
+            systemProperty("neoforge.enabledGameTestNamespaces", "${mod_id}_gametest")
+        }
+
+        // A client that builds running engines, photographs them and quits. For looking
+        // at the real rendering; see Showcase.
+        showcase {
+            client()
+            gameDirectory = project.file("run/showcase")
+            sourceSet = sourceSets.gameTest
+            loadedMods = [mods."${mod_id}", mods."${mod_id}_gametest"]
+            systemProperty("engineered_combustion.showcase", "true")
+        }
+
         data {
             data()
+            loadedMods = [mods."${mod_id}"]
             programArguments.addAll(
                 "--mod", mod_id as String,
                 "--all",
@@ -66,6 +107,17 @@ neoForge {
                 "--existing", file("src/main/resources/").getAbsolutePath()
             )
         }
+    }
+}
+
+// A server that crashes while loading still exits with 0, so the exit code alone would
+// call "never ran a single test" a success. The log has to say that they passed.
+tasks.named("runGameTestServer") {
+    var log = project.file("run/gametest/logs/latest.log")
+    doFirst { log.delete() }
+    doLast {
+        if (!log.exists() || !log.text.contains("required tests passed"))
+            throw new GradleException("The game tests did not pass; see ${log}")
     }
 }
 
@@ -90,14 +142,30 @@ neoForge {
 // The tests are plain classes with a main method rather than JUnit, on purpose:
 // adding a test framework would mean a dependency to resolve, and the one thing
 // this source set is for is being runnable with nothing but a JDK.
+//
+// src/prototype/java is the Milestone 15A four-stroke prototype, and it is added
+// HERE AND NOWHERE ELSE. sourceSets.main never sees that directory, so the
+// mod jar cannot contain the prototype and no production class can compile
+// against it - the isolation the milestone requires is enforced by the build
+// rather than by a promise in a comment.
 sourceSets {
     simulationTest {
         java {
             srcDir "src/main/java"
             srcDir "src/simulationTest/java"
+            srcDir "src/prototype/java"
             include "dev/engineeredcombustion/content/engine/*.java"
             exclude "dev/engineeredcombustion/content/engine/EngineComponents.java"
             exclude "dev/engineeredcombustion/content/engine/CombustionAudio.java"
+            // Particles, like the audio: it reads the simulation and adds nothing to it.
+            exclude "dev/engineeredcombustion/content/engine/EngineFlowEffects.java"
+            // The four-stroke cycle, in production. Pure arithmetic by construction -
+            // there is deliberately no Minecraft type anywhere under it, and this
+            // include is what keeps that true rather than merely intended.
+            include "dev/engineeredcombustion/content/engine/fourstroke/*.java"
+            // Temperature and cooling, held to the same rule.
+            include "dev/engineeredcombustion/content/engine/thermal/*.java"
+            include "dev/engineeredcombustion/prototype/**/*.java"
             include "*.java"
         }
         compileClasspath = files()
@@ -112,6 +180,7 @@ sourceSets {
 var simulationTestClasses = [
     "EngineStabilityTests",
     "EngineReloadTests",
+    "EngineRebuildTests",
     "MultiCylinderTests",
     "SparkPlugTests",
     "EngineLayoutTests",
@@ -119,6 +188,35 @@ var simulationTestClasses = [
     "LastPowerStrokeTests",
     "EngineCoastDownTests",
     "EngineWearTests",
+    // Milestone 16: warm-up, cooling, overheating and what they cost.
+    "EngineThermalTests",
+    "EngineVoiceTests",
+    "EngineEventTests",
+    // Milestone 15A/15A.1 prototype. Drives src/prototype/java, which nothing in
+    // the mod depends on.
+    "FourStrokeCycleTests",
+    "FourStrokeFiringOrderTests",
+    "FourStrokeStateTests",
+    "FourStrokeBalanceTests",
+    // Milestone 15A.2 valvetrain prototype.
+    "ValvetrainTests",
+    // Milestone 15A.3 legacy save migration prototype.
+    "EngineMigrationTests",
+    // Engine-wide installed-component ownership and conservation.
+    "InstalledComponentConservationTests",
+    // Milestone 15B, PRODUCTION. The suites above drive src/prototype; this one
+    // drives the classes the mod actually ships, so the two cannot diverge
+    // silently.
+    "ProductionFourStrokeTests",
+    // ... and the engine built out of them: schedules, balance, the Camshaft gate,
+    // the exploits, save/reload and external rotation, all on EngineState itself.
+    "ProductionEngineFourStrokeTests",
+    // The audio contract: that every bang is one paid combustion, at the rate the
+    // four-stroke actually fires, and that nothing scales into inventing one.
+    "EngineAudioTests",
+    // Experimental first recorded-R4 audio pass: which engines the real Golf
+    // recordings voice, and that the simulation never notices.
+    "RecordedEngineAudioTests",
 ]
 
 var simulationTestTasks = simulationTestClasses.collect { className ->
@@ -163,6 +261,31 @@ var checkModels = tasks.register("checkModels", Exec) {
     }
 }
 
+/**
+ * The player-visible surface: advancement ids and parents, Ponder scene keys,
+ * structure files, and both language files agreeing with each other.
+ *
+ * <p>None of it is code, so none of it is caught by compiling or by the
+ * simulation suites - a mistyped advancement parent makes a branch silently
+ * vanish, and a missing translation key renders as the key itself on screen.
+ */
+var validateUx = tasks.register("validateUx", Exec) {
+    group = "verification"
+    description = "Validates advancements, Ponder scenes, structures and translations."
+    var python = System.getProperty("os.name").toLowerCase().contains("windows") ? "python" : "python3"
+    commandLine python, "tools/validate_ux.py"
+    workingDir = project.projectDir
+    doFirst {
+        try {
+            var probe = new ProcessBuilder(python, "--version").redirectErrorStream(true).start()
+            if (!probe.waitFor(30, java.util.concurrent.TimeUnit.SECONDS) || probe.exitValue() != 0)
+                throw new GradleException(missingPythonMessage(python))
+        } catch (IOException e) {
+            throw new GradleException(missingPythonMessage(python), e)
+        }
+    }
+}
+
 static String missingPythonMessage(String python) {
     return "checkModels needs ${python} on PATH to run tools/check_models.py, and could not start it.\n" +
         "Install Python 3, or run the model check yourself with:  python3 tools/check_models.py"
@@ -171,7 +294,7 @@ static String missingPythonMessage(String python) {
 // ---------------------------------------------------------------------------
 
 tasks.named("check") {
-    dependsOn simulationTest, checkModels
+    dependsOn simulationTest, checkModels, validateUx
 }
 
 repositories {

@@ -1,5 +1,8 @@
 package dev.engineeredcombustion.content.engine;
 
+import dev.engineeredcombustion.content.engine.fourstroke.FourStrokeCycle;
+import dev.engineeredcombustion.content.engine.fourstroke.FourStrokeFiringOrder;
+
 /**
  * Every tunable number of the engine simulation, in one place.
  *
@@ -45,30 +48,45 @@ public final class EngineTuning {
 	public static final int MAX_CYLINDERS = 4;
 
 	/**
-	 * Crank phase of a cylinder, in degrees, for the simplified one-power-event-per
-	 * -revolution engine this mod currently simulates.
+	 * Where cylinder {@code index}'s crank throw sits, in degrees, relative to
+	 * cylinder 1's.
+	 *
+	 * <p><b>Piston geometry only.</b> Since Milestone 15B this is emphatically not
+	 * also the firing schedule: on a four-stroke the two are different questions,
+	 * and cylinders 1 and 4 of an inline-4 are the proof - they sit on the same
+	 * throw and their pistons move together, yet they fire a full revolution apart.
+	 * The schedule lives in {@link FourStrokeFiringOrder#ignitionOffsetDegrees}, and
+	 * this is that schedule folded into one revolution.
 	 *
 	 * <pre>
-	 * phaseOffset(i) = i * 360 / cylinderCount
+	 * R1   0
+	 * R2   0, 180        opposed, the frozen uneven twin
+	 * R3   0, 120, 240   unchanged from the old engine
+	 * R4   0, 180, 180, 0  flat-plane; 1+4 together, 2+3 together and opposite
 	 * </pre>
 	 *
-	 * so an inline-1 fires at 0, an inline-2 at 0 and 180, an inline-3 at 0, 120
-	 * and 240, and an inline-4 at 0, 90, 180 and 270 - evenly spaced round one
-	 * revolution.
-	 *
-	 * <p>These are <b>prototype two-stroke-like</b> crank phases. A real four-stroke
-	 * engine spreads its firing over 720 degrees and needs an explicit crank
-	 * configuration and a firing order, neither of which exists yet; when they do,
-	 * this is the function they replace.
-	 *
-	 * <p>The same value drives the simulation and the renderers, which is what makes
-	 * the crank throw a player can see through the crankcase window the throw the
-	 * combustion actually happened on.
+	 * <p>Derived rather than tabulated, so a piston position computed from a
+	 * physical angle and one computed by folding a cycle angle are the same number
+	 * by construction. The same value drives the simulation and the renderers,
+	 * which is what makes the crank throw a player can see through the crankcase
+	 * window the throw the combustion actually happened on.
 	 */
 	public static float cylinderPhaseOffsetDegrees(int index, int cylinderCount) {
-		if (cylinderCount <= 1)
-			return 0.0F;
-		return 360.0F * index / cylinderCount;
+		return FourStrokeFiringOrder.forCylinderCount(cylinderCount)
+			.geometricOffsetDegrees(index);
+	}
+
+	/**
+	 * Where cylinder {@code index} sits in the engine's 720-degree cycle, relative
+	 * to cylinder 1.
+	 *
+	 * <p>The offset <i>added</i> to the engine's master cycle angle, and therefore
+	 * the negation of the ignition offset - a cylinder that fires later in the cycle
+	 * is one whose own angle is behind the master's.
+	 */
+	public static float cylinderCyclePhaseOffsetDegrees(int index, int cylinderCount) {
+		return FourStrokeFiringOrder.forCylinderCount(cylinderCount)
+			.cyclePhaseOffsetDegrees(index);
 	}
 
 	// --- speeds, in RPM -----------------------------------------------------
@@ -229,20 +247,45 @@ public final class EngineTuning {
 	// --- combustion ---------------------------------------------------------
 
 	/**
-	 * Crank angle of the single power event per revolution.
+	 * Cycle angle of the single power event per <b>cycle</b>: compression top dead
+	 * centre.
 	 *
-	 * <p>{@link CrankMath#pistonPosition} gives 0 (bottom dead centre) at 0
-	 * degrees and 1 (top dead centre) at 180, so firing at 180 means combustion
-	 * starts with the piston at the top and pushes it back down over the
-	 * following 180 degrees - the expansion stroke of a two-stroke engine.
+	 * <p>{@link CrankMath#pistonPosition} gives 0 (bottom dead centre) at 0 degrees
+	 * and 1 (top dead centre) at 180, so firing at 180 means combustion starts with
+	 * the piston at the top and pushes it back down over the following 180 degrees.
+	 *
+	 * <p><b>The number did not change in Milestone 15B - the modulus did.</b> A
+	 * cylinder reaches this <i>cycle</i> angle once per 720 degrees, where it reaches
+	 * the same <i>physical</i> angle once per 360. That is the whole of what makes
+	 * this a four-stroke, and it is why this constant is now an alias of
+	 * {@link FourStrokeCycle#IGNITION_ANGLE_DEGREES} rather than a second copy of it.
 	 */
-	public static final float FIRING_ANGLE_DEGREES = 180.0F;
+	public static final float FIRING_ANGLE_DEGREES = FourStrokeCycle.IGNITION_ANGLE_DEGREES;
 
 	/** How far past the firing angle combustion keeps pushing (TDC -> BDC). */
-	public static final float POWER_STROKE_DEGREES = 180.0F;
+	public static final float POWER_STROKE_DEGREES = FourStrokeCycle.POWER_STROKE_DEGREES;
 
-	/** Fraction of each revolution during which combustion torque is applied. */
-	public static final float POWER_STROKE_DUTY = POWER_STROKE_DEGREES / 360.0F;
+	/**
+	 * Fraction of the <b>cycle</b> during which one cylinder's combustion pushes.
+	 *
+	 * <pre>
+	 * 180 / 720 = 0.25
+	 * </pre>
+	 *
+	 * <p>It was {@code 180 / 360 = 0.5} before Milestone 15B, and <b>this halving is
+	 * the entire average-power problem of the four-stroke conversion, and also its
+	 * entire solution.</b> {@link #peakCombustionTorqueFor(float)} solves
+	 * {@code peak * DUTY * 0.5 = friction(target)} for the peak, so substituting this
+	 * duty doubles the peak by arithmetic and the engine settles at exactly the speed
+	 * it settled at before. Nothing below is retuned by hand.
+	 *
+	 * <p>The fuel side moves with it in the same commit and for the same reason: one
+	 * combustion per 720 degrees at {@link #FUEL_PER_COMBUSTION_MB} of 2 costs the
+	 * same gasoline per revolution as one per 360 at 1 did. Changing either of these
+	 * without the other is what would produce a half-power or a double-thirst engine,
+	 * so they are deliberately not separable.
+	 */
+	public static final float POWER_STROKE_DUTY = FourStrokeCycle.POWER_STROKE_DUTY;
 
 	/**
 	 * How long the visible flash inside the combustion chamber lasts.
@@ -436,6 +479,49 @@ public final class EngineTuning {
 	 */
 	public static final int POST_LOAD_RECONCILE_WAIT_TICKS = 100;
 
+	// --- four-stroke phase synchronisation ----------------------------------
+
+	/**
+	 * How often an engine with no combustion to anchor on states where it is in its
+	 * cycle, in ticks.
+	 *
+	 * <p>A second. It matters only for an engine being <b>motored</b> by another
+	 * Create source: a firing one anchors its clients on every bang, at no cost,
+	 * because the packet was going anyway.
+	 *
+	 * <p>Chosen against what can actually go wrong. Both sides integrate the same
+	 * cycle position from the same synchronised speed, so a steady engine does not
+	 * drift at all; error accrues only in the few ticks around each speed change,
+	 * where the client's Create speed lags the server's. A second bounds how many of
+	 * those can pile up before the truth arrives, and costs one fifteen-byte packet
+	 * per motored engine per second.
+	 */
+	public static final int PHASE_ANCHOR_INTERVAL_TICKS = 20;
+
+	/**
+	 * How wrong the client's cycle angle has to be before it is corrected outright
+	 * rather than eased, in degrees.
+	 *
+	 * <p>Half a stroke. Below it the client is on the right stroke and merely a
+	 * little ahead or behind, which nothing visible depends on - so the error is
+	 * closed gradually and the player sees no jump. At or above it the client may be
+	 * drawing the wrong stroke entirely: open valves on a compressing cylinder, a
+	 * camshaft pointing the wrong way. Being right then matters more than being
+	 * smooth, so it snaps.
+	 */
+	public static final float PHASE_SNAP_DEGREES = 90.0F;
+
+	/**
+	 * Fraction of a small phase error closed by each anchor.
+	 *
+	 * <p>Half, so an error decays by half a second and is gone within two - fast
+	 * enough that nothing accumulates, gentle enough that a correction is never a
+	 * visible step. Deliberately not 1: applying an anchor in full would bake in a
+	 * systematic backward bias of exactly the packet's flight time, because the
+	 * server has moved on since it stated the angle.
+	 */
+	public static final float PHASE_CORRECTION_FRACTION = 0.5F;
+
 	// --- fuel ---------------------------------------------------------------
 
 	/**
@@ -449,14 +535,25 @@ public final class EngineTuning {
 	 * and burns proportionally more:
 	 *
 	 * <pre>
-	 *  64 RPM (idle)          1.07 firings/s   1000 mB lasts ~15.6 min
-	 * 192 RPM (full throttle) 3.20 firings/s   1000 mB lasts ~5.2 min
+	 *  64 RPM (idle)          0.53 firings/s   1000 mB lasts ~15.6 min
+	 * 192 RPM (full throttle) 1.60 firings/s   1000 mB lasts ~5.2 min
 	 * </pre>
 	 *
-	 * <p>Pre-start firing attempts are charged the same amount - a real engine
-	 * burns fuel while you crank it too.
+	 * <p><b>Two millibuckets since Milestone 15B, and the run times above are
+	 * unchanged.</b> A four-stroke cylinder fires once per 720 degrees rather than
+	 * once per 360, so it takes half as many charges to cover the same distance and
+	 * each of them has to be worth twice as much. The product - gasoline per
+	 * revolution - is identical, which is the point: the conversion changes the
+	 * engine's rhythm, not the player's fuel budget.
+	 *
+	 * <p>This moves in lockstep with {@link #POWER_STROKE_DUTY}. Changing one without
+	 * the other gives either a half-power engine or one that drinks twice as fast, so
+	 * they were changed in the same commit and must stay that way.
+	 *
+	 * <p>Pre-start firing attempts are charged the same amount - a real engine burns
+	 * fuel while you crank it too.
 	 */
-	public static final int FUEL_PER_COMBUSTION_MB = 1;
+	public static final int FUEL_PER_COMBUSTION_MB = 2;
 
 	/** Carburetor tank size, in millibuckets. */
 	public static final int CARBURETOR_CAPACITY_MB = 1000;
@@ -487,12 +584,19 @@ public final class EngineTuning {
 	/**
 	 * Running combustion events per millibucket of oil drawn.
 	 *
-	 * <p>A gameplay abstraction, not a model of real oil consumption. At idle this
-	 * is roughly one millibucket a minute, so a full sump is observable within a
-	 * minute of running and lasts long enough that refilling is not a chore.
-	 * Starting attempts are excluded: only an engine actually running counts.
+	 * <p>A gameplay abstraction, not a model of real oil consumption. At idle this is
+	 * roughly one millibucket a minute, so a full sump is observable within a minute
+	 * of running and lasts long enough that refilling is not a chore. Starting
+	 * attempts are excluded: only an engine actually running counts.
+	 *
+	 * <p><b>Halved in Milestone 15B, so that nothing about oil use changed.</b> The
+	 * count is in combustion events and a four-stroke produces half as many of them
+	 * per revolution, so 64 would have doubled how long a sump lasts. 32 events per
+	 * millibucket at the new rate is the same millibucket per revolution the player
+	 * has always had - the same units correction the cylinder wear figure takes, for
+	 * the same reason.
 	 */
-	public static final int COMBUSTION_EVENTS_PER_OIL_MB = 64;
+	public static final int COMBUSTION_EVENTS_PER_OIL_MB = 32;
 
 	/** Oil drawn each time that count is reached. */
 	public static final int OIL_PER_CONSUMPTION_MB = 1;
@@ -570,34 +674,143 @@ public final class EngineTuning {
 	public static final float START_KICK_TORQUE_FACTOR = 0.35F;
 
 	/**
+	 * Whether the Flywheel can carry this engine, at this speed and in this
+	 * condition, from one combustion event to the next.
+	 *
+	 * <h2>What it is for</h2>
+	 * An engine has not caught until its flywheel can carry it between bangs, and
+	 * Milestone 15B moved that goalpost: a cylinder now fires once per 720 degrees, so
+	 * a <b>single</b> coasts three strokes on stored momentum where it used to coast
+	 * one. A single that caught at hand-crank speed under the old model climbed away;
+	 * under this one it bled out and stopped a few seconds later, having announced
+	 * itself RUNNING first. That is the Flywheel failing to carry it, and this is the
+	 * question that catches it.
+	 *
+	 * <p>So {@code STARTING -> RUNNING} asks this as well as counting firings - which
+	 * is exactly what Milestone 15B asks starting to be driven by: angular progress,
+	 * firing opportunities, successful combustion <i>and RPM</i>. In play the engine
+	 * fires audibly while the crank is still held, revs up under its own kicks, and
+	 * takes over; what it can no longer do is claim to be running at a speed it cannot
+	 * sustain.
+	 *
+	 * <h2>Asked of the engine that is actually there</h2>
+	 * Three inputs, and every one of them is a way the answer legitimately differs:
+	 * <ul>
+	 * <li><b>the gap</b> is {@code 720 / cylinderCount} degrees - the engine's own mean
+	 * firing interval - so a single has to reach about 40 RPM and an inline-4, which
+	 * never coasts more than 180 degrees, is over the bar at any speed a hand crank
+	 * produces. That is not a per-layout smoothness knob: it is one question asked of
+	 * the gap each engine actually has, and it is why multi-cylinder engines have
+	 * always started more easily;</li>
+	 * <li><b>bearing wear</b> multiplies the friction the coast fights. Without it a
+	 * critically worn single passed a bar computed for a pristine one, caught at 40
+	 * RPM, and then stalled before its next bang - a worn engine that could no longer
+	 * run at all, which is precisely the mathematical bug the four-stroke event
+	 * frequency exposes in Milestone 13.1's calibration;</li>
+	 * <li><b>lubrication</b>, for the same reason and through the same multiplier.</li>
+	 * </ul>
+	 *
+	 * <h2>Closed form, not a simulation</h2>
+	 * Friction here is affine in speed, so the coast has an exact solution and there is
+	 * no loop to run per tick:
+	 *
+	 * <pre>
+	 * dv/dt = -(A + B v)          A = m*a/I,  B = m*b/I
+	 * v(t)  = (v0 + A/B) e^-Bt - A/B
+	 * theta = k * [ (v0 + A/B)(1 - e^-Bt*)/B - (A/B) t* ]
+	 * </pre>
+	 *
+	 * with {@code t*} the time to fall to {@link #STALL_RPM}. Compression is
+	 * deliberately absent: it returns over a cycle exactly what it takes, so it changes
+	 * the shape of the coast and not its endpoint.
+	 *
+	 * @param rpm           the engine's current speed
+	 * @param cylinderCount how many cylinders share the cycle, and so how far apart the
+	 *                      engine's combustion events are
+	 * @param frictionScale the multiplier the engine's own drag is currently carrying:
+	 *                      bearing wear times lubrication. 1 on a new, oiled engine
+	 */
+	public static boolean carriesToNextCombustion(float rpm, int cylinderCount, float frictionScale) {
+		if (rpm <= STALL_RPM)
+			return false;
+		float gap = FourStrokeCycle.CYCLE_DEGREES / Math.max(1, cylinderCount);
+		float scale = Math.max(1.0F, frictionScale);
+		double a = FRICTION_BASE_TORQUE * scale / FLYWHEEL_INERTIA;
+		double b = FRICTION_TORQUE_PER_RPM * scale / FLYWHEEL_INERTIA;
+		double offset = a / b;
+		// Ticks until friction alone brings it down to the stall speed.
+		double ticksToStall = Math.log((rpm + offset) / (STALL_RPM + offset)) / b;
+		// Degrees turned in that time. degreesPerTick is linear in speed, so the
+		// integral of the speed carries straight through it.
+		double revolutionsFactor = degreesPerTick(1.0F);
+		double travelled = revolutionsFactor
+			* ((rpm + offset) * (1.0D - Math.exp(-b * ticksToStall)) / b - offset * ticksToStall);
+		return travelled >= gap;
+	}
+
+	/**
 	 * A start attempt is abandoned after this many ticks without a usable firing
 	 * opportunity - the engine stopped turning, ran dry, or ignition went away.
 	 * Stops a half-finished start from being remembered indefinitely.
 	 */
 	public static final int START_ATTEMPT_TIMEOUT_TICKS = 30;
 
+	/**
+	 * How far the crank may travel without a charge catching before the start
+	 * attempt is abandoned, in degrees.
+	 *
+	 * <p>The physically meaningful half of the rule, and the one Milestone 15B adds.
+	 * {@link #START_ATTEMPT_TIMEOUT_TICKS} answers "is anything happening at all" -
+	 * it only counts ticks on which no cylinder <i>could</i> have fired, so it
+	 * expires an engine that stopped turning, ran dry or lost its ignition, and
+	 * never a slow one that is still being cranked. This answers the other question:
+	 * the engine is turning, opportunities keep coming round, and none of them
+	 * catches.
+	 *
+	 * <p>Two whole cycles. Every layout offers each cylinder one opportunity per
+	 * cycle, so this tolerates exactly one complete missed cycle on any engine from
+	 * the single to the inline-4, and abandons the attempt on the second - which is
+	 * the same "one hiccup, never two" tolerance the generation allowance uses.
+	 *
+	 * <p>Measured in crank travel rather than in wall-clock ticks on purpose: a
+	 * hand-cranked engine and one spun by a fast Create network get the same number
+	 * of chances, because they get the same number of firing opportunities.
+	 */
+	public static final float START_ATTEMPT_TRAVEL_DEGREES = 2.0F * FourStrokeCycle.CYCLE_DEGREES;
+
 	// --- active generation --------------------------------------------------
 
 	/**
-	 * How many revolutions the engine may go without a combustion event before it
-	 * stops counting as actively generating.
+	 * How many <b>four-stroke cycles</b> a cylinder may go without burning a charge
+	 * before it stops counting towards this engine's output.
 	 *
-	 * <p>Measured in revolutions rather than ticks because the firing interval is
-	 * a property of speed: one revolution is 18.75 ticks at idle and 6.25 at full
-	 * throttle, so a fixed tick budget would be far too tight at the bottom of the
-	 * range and far too slack at the top.
+	 * <p>One cycle is one cylinder's own firing interval, on every layout: an
+	 * inline-4 fires four times per 720 degrees, but each of its cylinders fires
+	 * once. So this is measured against the cycle rather than against the engine's
+	 * event rate, and it needs no cylinder-count term.
 	 *
-	 * <p>2.5 tolerates a single missed firing - a momentary fuel hiccup, or a
-	 * revolution that crossed the firing angle on a tick boundary - without ever
-	 * tolerating an engine that has genuinely stopped burning.
+	 * <p>2.5 tolerates a single missed firing - a momentary fuel hiccup, or a cycle
+	 * that crossed the ignition angle on a tick boundary - without ever tolerating a
+	 * cylinder that has genuinely stopped burning. It is the frozen figure: a healthy
+	 * cylinder's bit must never blink between its own opportunities.
+	 *
+	 * <p><b>The old hard 60-tick ceiling is gone</b>, and had to be: a four-stroke
+	 * cylinder at idle fires every 37.5 ticks, so 2.5 intervals is 94 ticks and the
+	 * ceiling would have expired every healthy cylinder in the mod. What replaces it
+	 * is {@link #generationCombustionAllowanceTicks}, which clamps the <i>speed</i>
+	 * at {@link #STALL_RPM} rather than the allowance at a constant - so the budget
+	 * is always exactly what a genuinely running engine at its slowest could need,
+	 * and a crawling engine cannot claim to be generating for minutes on one old
+	 * firing.
 	 */
-	public static final float GENERATION_COMBUSTION_REVOLUTIONS = 2.5F;
+	public static final float GENERATION_COMBUSTION_CYCLES = 2.5F;
 
 	/**
-	 * Hard ceiling on that allowance, in ticks. A crawling engine must not be able
-	 * to claim it is generating for minutes on the strength of one old firing.
+	 * The allowance above evaluated at the slowest speed an engine can still be
+	 * running at. Nothing may exceed it, because nothing slower is running.
 	 */
-	public static final int GENERATION_COMBUSTION_LIMIT_TICKS = 60;
+	public static final int GENERATION_COMBUSTION_LIMIT_TICKS =
+		Math.round(GENERATION_COMBUSTION_CYCLES * 2.0F * 1200.0F / STALL_RPM) + 2;
 
 	// --- stress -------------------------------------------------------------
 
@@ -735,16 +948,49 @@ public final class EngineTuning {
 	public static final float SOUND_COMBUSTION_VOLUME_JITTER = 0.10F;
 
 	/**
+	 * Firing rate at or below which a pulse is the entire voice of the engine, and
+	 * gets {@link #SOUND_COMBUSTION_SPARSE_GAIN}.
+	 *
+	 * <p>A four-stroke single fires every 720 degrees: 0.53 times a second at idle,
+	 * 1.6 at full throttle. Between two of those there is nearly two seconds of
+	 * nothing but the mechanical bed, and an event tuned for an engine that fired
+	 * twice as often is not merely quiet in that gap - it is <i>indistinct</i>,
+	 * because there is nothing next to it to be loud in comparison with. A bang
+	 * that has to carry a whole cycle has to be worth the wait.
+	 */
+	public static final float SOUND_COMBUSTION_SPARSE_RATE_HZ = 2.0F;
+
+	/**
+	 * Firing rate at and above which pulses get no help at all: they are dense
+	 * enough to carry the engine by being frequent.
+	 *
+	 * <p>6 Hz is an inline-4 at full throttle, which is the densest this engine
+	 * gets. So the gain is a ramp from the lumpy single to the smooth four, and an
+	 * R4 is left exactly where it was.
+	 */
+	public static final float SOUND_COMBUSTION_DENSE_RATE_HZ = 6.0F;
+
+	/**
+	 * How much louder a pulse is when it is the only thing happening.
+	 *
+	 * <p>This is a <b>mixing</b> decision, not an event: it changes how loud a real
+	 * combustion is, never how many there are, and it is driven by the rate measured
+	 * from the events themselves. Nothing here may ever add a bang the engine did
+	 * not make.
+	 */
+	public static final float SOUND_COMBUSTION_SPARSE_GAIN = 1.35F;
+
+	/**
 	 * Firing rate, in events per second, above which individual pulses stop being
 	 * played one for one.
 	 *
-	 * <p>The current engine cannot reach this: one cylinder firing once per
-	 * revolution tops out at 3.2 Hz at {@link #FULL_THROTTLE_RPM}. It exists so
-	 * that the audio scheduler does not <i>have</i> to be rewritten when a faster
-	 * engine, a four-stroke, or a second cylinder arrives - see
-	 * {@code EngineCombustionAudio}, which decimates pulses and fades in a
-	 * continuous combustion layer above this rate instead of machine-gunning
-	 * one-shots.
+	 * <p>The current engine cannot reach this. Since Milestone 15B a cylinder fires
+	 * once per <b>720</b> degrees, so the densest layout there is - an inline-4 at
+	 * {@link #FULL_THROTTLE_RPM} - reaches 6.4 Hz, and a single manages 1.6. It
+	 * exists so that the audio scheduler does not <i>have</i> to be rewritten when a
+	 * faster engine arrives - see {@code CombustionAudio}, which decimates pulses
+	 * and fades in a continuous combustion layer above this rate instead of
+	 * machine-gunning one-shots.
 	 *
 	 * <p>12 Hz is roughly where a human ear stops resolving separate impacts and
 	 * starts hearing a pitch, which is exactly where discrete pulses stop being the
@@ -825,14 +1071,29 @@ public final class EngineTuning {
 	 * efficiency = 1 - LINEAR * wear - QUADRATIC * wear^2
 	 * </pre>
 	 *
-	 * <p>Chosen to hit the shape the milestone asks for - full compression when
-	 * pristine, about 0.90 when moderately worn, about 0.81 when worn, and 0.65 at
-	 * the service limit - with a curve that gets worse faster as the rings go,
-	 * which is what a real engine does. It is smooth and strictly decreasing
-	 * everywhere in {@code [0, 1]}, so nothing anywhere sees a cliff.
+	 * <p>Overwhelmingly quadratic, and that is the whole design. A worn engine has
+	 * to be clearly worse without a <i>healthy</i> engine ever feeling second-hand,
+	 * and the trap to avoid is reading 10 % wear as 10 % power loss. A quadratic
+	 * curve spends almost none of its budget near zero and all of it near the
+	 * limit, which is both what a real engine does and what the milestone asks for:
+	 *
+	 * <pre>
+	 * wear  0.00  1.000   PRISTINE   full compression
+	 * wear  0.10  0.992   GOOD       nothing a player can feel
+	 * wear  0.30  0.958   USED       a small loss
+	 * wear  0.50  0.900   WORN       clearly noticeable
+	 * wear  0.70  0.818   POOR       large
+	 * wear  0.90  0.712   CRITICAL   severe
+	 * wear  1.00  0.650              the floor, reached exactly
+	 * </pre>
+	 *
+	 * <p>The linear term is small but non-zero on purpose: it keeps the curve
+	 * strictly decreasing at the origin, so a test that samples monotonicity does
+	 * not have to special-case a flat spot, and so the very first wear an engine
+	 * takes is worth something rather than being swallowed by float precision.
 	 */
-	public static final float COMPRESSION_LOSS_LINEAR = 0.25F;
-	public static final float COMPRESSION_LOSS_QUADRATIC = 0.10F;
+	public static final float COMPRESSION_LOSS_LINEAR = 0.05F;
+	public static final float COMPRESSION_LOSS_QUADRATIC = 0.30F;
 
 	/**
 	 * Compression a cylinder keeps at the service limit, and the floor the curve
@@ -847,17 +1108,48 @@ public final class EngineTuning {
 	public static final float MIN_COMPRESSION_EFFICIENCY = 0.65F;
 
 	/**
-	 * How much more internal friction a critically worn set of bearings costs,
-	 * as a fraction of the healthy figure.
+	 * Extra internal friction from worn bearings, linear and quadratic terms, as a
+	 * fraction of the healthy figure.
 	 *
-	 * <p>0.8 means a pristine engine multiplies its friction by 1.0 and one at the
-	 * service limit by 1.8. That is applied to the friction torque the engine
-	 * already solves its equilibrium against, so every consequence emerges rather
-	 * than being written down: a worn engine loses reserve torque, sags further
-	 * under load, coasts down sooner, and needs more combustion events - and
-	 * therefore more fuel - to hold the same speed. Nothing anywhere subtracts RPM.
+	 * <pre>
+	 * multiplier = 1 + LINEAR * wear + QUADRATIC * wear^2
+	 * </pre>
+	 *
+	 * <p>The same shape as the compression curve above, for the same reason and to
+	 * the same schedule - a pristine engine multiplies its friction by 1.0 and one
+	 * at the service limit by 1.8, but almost all of that arrives in the last third:
+	 *
+	 * <pre>
+	 * wear  0.10  1.017   GOOD       imperceptible
+	 * wear  0.30  1.093   USED       a small loss
+	 * wear  0.50  1.225   WORN       clearly noticeable
+	 * wear  0.70  1.413   POOR       large
+	 * wear  0.90  1.657   CRITICAL   severe
+	 * wear  1.00  1.800              the service limit
+	 * </pre>
+	 *
+	 * <p>The endpoint is unchanged from this system's first cut, deliberately: the
+	 * behaviour of a <i>critically</i> worn engine - that it fights its own
+	 * friction hard enough to need throttle to idle - is a physical result worth
+	 * keeping, and moving the endpoint would have quietly deleted it. What changed
+	 * is only how much of that penalty a <i>healthy</i> engine pays, which is now
+	 * almost none.
+	 *
+	 * <p>Applied to the friction torque the engine already solves its equilibrium
+	 * against, so every consequence emerges rather than being written down: a worn
+	 * engine loses reserve torque, sags further under load, coasts down sooner, and
+	 * needs more combustion events - and therefore more fuel - to hold the same
+	 * speed. Nothing anywhere subtracts RPM.
 	 */
-	public static final float MAX_EXTRA_BEARING_FRICTION = 0.8F;
+	public static final float BEARING_FRICTION_LINEAR = 0.10F;
+	public static final float BEARING_FRICTION_QUADRATIC = 0.70F;
+
+	/**
+	 * Total extra friction at the service limit - the sum of the two terms above,
+	 * kept as a name because it is the number the design is stated in.
+	 */
+	public static final float MAX_EXTRA_BEARING_FRICTION =
+		BEARING_FRICTION_LINEAR + BEARING_FRICTION_QUADRATIC;
 
 	// --- wear: how fast it accumulates --------------------------------------
 	//
@@ -868,22 +1160,42 @@ public final class EngineTuning {
 	// so. It also means an externally motored engine wears its bearings exactly as
 	// a running one does at the same speed, which is the physically true answer.
 	//
-	// THE ANCHOR. A healthy engine - normal oil, Air Filter fitted - at half
-	// throttle (128 RPM) under half load reaches the service limit in about 39
-	// hours of CONTINUOUS running. Idling with nothing hung off it takes about 120
-	// hours; sitting at full throttle against a full load takes about 17. Those
-	// are the numbers the constants below were solved for, and the milestone's
-	// gameplay target - tens of hours for a well-kept engine, never two - is
-	// exactly that anchor.
+	// THE ANCHOR, and the whole point of the 13.1 rebalance. A properly lubricated,
+	// filtered and normally operated engine experiences NEAR-NEGLIGIBLE wear of its
+	// major internal parts. The calibration point is full throttle (192 RPM) under
+	// half load, with normal oil and an Air Filter fitted:
+	//
+	//     100 hours of continuous running -> about 0.035 bearing wear
+	//     250 hours of continuous running -> about 0.089 bearing wear
+	//
+	// Both still inside PRISTINE. The service limit is over two thousand hours
+	// away, which is the number that matters: it is not a lifetime a player will
+	// ever reach by playing, and it is not supposed to be. Crankshafts and Piston
+	// Assemblies are not consumables. They are replaced because an engine was
+	// abused - run dry, oversped, or left unfiltered for a very long time - and
+	// essentially never because time passed.
+	//
+	// Everything harmful is therefore expressed as a MULTIPLE of these rates, and
+	// the multiples are large. A rate that a healthy engine takes two thousand
+	// hours to accumulate is only dangerous when something multiplies it by a
+	// thousand, so the abuse multipliers below are deliberately far bigger than
+	// the ones the first cut of this system used.
 
 	/**
 	 * Bearing wear a healthy engine accumulates per revolution of the crankshaft.
 	 *
-	 * <p>2e-6 is 500,000 revolutions to the service limit before any multiplier.
-	 * At 128 RPM that is about 65 hours, which the RPM and load factors below then
-	 * shorten to the ~39 hours quoted above.
+	 * <p>1.75e-8 is 57 million revolutions to the service limit before any
+	 * multiplier - a hundred and fourteen times slower than this system's first
+	 * cut, which is the order-of-magnitude correction the 13.1 rebalance is. At
+	 * full throttle under half load that is about 2,000 hours of continuous
+	 * running, so the honest summary of a well-kept engine's bearing life is
+	 * "longer than the world will exist", not a number of evenings.
+	 *
+	 * <p>Solved from the calibration point rather than picked: 250 hours at 192
+	 * RPM is 2.88 million revolutions, the speed and load factors there multiply
+	 * by about 1.76, and 0.089 wear over that is 1.75e-8 per revolution.
 	 */
-	public static final float BASE_BEARING_WEAR_PER_REVOLUTION = 2.0E-6F;
+	public static final float BASE_BEARING_WEAR_PER_REVOLUTION = 1.75E-8F;
 
 	/**
 	 * Piston and ring wear from the piston simply moving in its bore, per
@@ -894,7 +1206,7 @@ public final class EngineTuning {
 	 * anything is burning above it. This is the wear an externally motored engine
 	 * gets - see {@link #CYLINDER_WEAR_PER_COMBUSTION} for the half it does not.
 	 */
-	public static final float BASE_CYLINDER_WEAR_PER_REVOLUTION = 0.5E-6F;
+	public static final float BASE_CYLINDER_WEAR_PER_REVOLUTION = 4.5E-9F;
 
 	/**
 	 * Piston and ring wear from one charge actually burning in that cylinder.
@@ -904,13 +1216,25 @@ public final class EngineTuning {
 	 * the same rule the Stress Capacity follows, for the same reason: being turned
 	 * is not running.
 	 *
-	 * <p>Twice the motion figure, so about two thirds of a running cylinder's wear
-	 * comes from combustion and a third from motion. A firing cylinder therefore
-	 * wears at 1.5e-6 per revolution against the bearings' 2e-6 - slightly slower,
-	 * which leaves the bearings as the pacing item on a well-kept engine and the
-	 * cylinders as the pacing item on an unfiltered one.
+	 * <p><b>Doubled in Milestone 15B, so that nothing about wear changed.</b> A
+	 * four-stroke cylinder fires once per two revolutions where the old engine's
+	 * fired once per one, so charging the old 9.0e-9 per event would quietly have cut
+	 * cylinder wear by a third and pushed every calibrated service life out with it.
+	 * The figure that is calibrated is the <i>per-revolution</i> one, and this is what
+	 * keeps it where Milestone 13.1 measured it:
+	 *
+	 * <pre>
+	 * before 15B   4.5e-9 motion + 9.0e-9  per rev  = 1.35e-8 / revolution
+	 * after  15B   4.5e-9 motion + 1.8e-8 / 2       = 1.35e-8 / revolution
+	 * </pre>
+	 *
+	 * <p>So about two thirds of a running cylinder's wear still comes from combustion
+	 * and a third from motion, and a firing cylinder still wears at 1.35e-8 per
+	 * revolution against the bearings' 1.75e-8 - slightly slower, which leaves the
+	 * bearings as the pacing item on a well-kept engine and the cylinders as the
+	 * pacing item on an unfiltered one. This is a units correction, not a rebalance.
 	 */
-	public static final float CYLINDER_WEAR_PER_COMBUSTION = 1.0E-6F;
+	public static final float CYLINDER_WEAR_PER_COMBUSTION = 1.8E-8F;
 
 	/**
 	 * Wear multipliers per lubrication state, applied to <b>both</b> bearing and
@@ -921,14 +1245,36 @@ public final class EngineTuning {
 	 * is to turn; these say how much of itself it destroys doing it, and the two
 	 * are not the same physics. Low oil is a bad idea; running dry is ruinous.
 	 *
-	 * <p>Sized so that a dry engine at full throttle - which settles near 111 RPM,
-	 * because the friction multiplier is holding it down - moves a band roughly
-	 * every ten minutes and reaches the service limit in about an hour and three
-	 * quarters. Harmful within minutes, as the milestone asks, and never instant.
+	 * <h2>NORMAL means safe</h2>
+	 * 1.0 is not a placeholder waiting for an oil-condition system to make it
+	 * interesting. It is the statement that <b>adequate serviceable lubrication is
+	 * safe</b>: an engine with oil in it and a filter on it wears at the base rate
+	 * above, and the base rate above is negligible. A later milestone may split oil
+	 * <i>level</i> from oil <i>condition</i> and put a multiplier between 1 and
+	 * {@link #WEAR_MULTIPLIER_OIL_LOW} for tired oil; nothing here forecloses that,
+	 * and nothing here promises oil can never age.
+	 *
+	 * <h2>Why these are so much larger than they were</h2>
+	 * The healthy baseline dropped by a factor of a hundred and fourteen, so a
+	 * multiplier that used to be frightening is now nothing. These are sized
+	 * against the <i>result</i>, not against the old numbers:
+	 * <ul>
+	 * <li><b>LOW, 18x.</b> Clearly harmful and clearly not fatal. A few seconds of
+	 * it is invisible; a hundred hours of it takes a well-kept engine's bearings
+	 * from PRISTINE to WORN, which is the point at which "top the oil up" stops
+	 * being advice and starts being maintenance.</li>
+	 * <li><b>DRY, 1000x.</b> Serious lubrication failure. Thirty seconds costs
+	 * about 0.001 - genuinely nothing, so the accidental empty sump a player
+	 * notices and fixes is forgiven. A dry engine left running under its own power
+	 * destroys its bearings in something like seven hours, and a dry engine being
+	 * motored hard by a Create network does it far faster than that. Dangerous, and
+	 * never instant: see {@link #OVERSPEED_WEAR_COEFFICIENT} for the term that
+	 * turns "dangerous" into "minutes" when it is stacked with abuse.</li>
+	 * </ul>
 	 */
 	public static final float WEAR_MULTIPLIER_OIL_NORMAL = 1.0F;
-	public static final float WEAR_MULTIPLIER_OIL_LOW = 4.0F;
-	public static final float WEAR_MULTIPLIER_OIL_DRY = 40.0F;
+	public static final float WEAR_MULTIPLIER_OIL_LOW = 18.0F;
+	public static final float WEAR_MULTIPLIER_OIL_DRY = 1000.0F;
 
 	/**
 	 * Cylinder wear multiplier for an engine breathing through an open intake.
@@ -940,10 +1286,14 @@ public final class EngineTuning {
 	 *
 	 * <p>The Air Filter stays optional, and this is what makes that choice
 	 * interesting rather than free: an unfiltered engine runs perfectly and wears
-	 * its cylinders four times as fast, which is measured in hours rather than
-	 * seconds. Filter durability is deliberately not part of this milestone.
+	 * its cylinders eight times as fast. Against the rebalanced baseline that is
+	 * still measured in hundreds of hours, not seconds - five unfiltered minutes
+	 * ruin nothing at all, and it takes something like 250 hours of unfiltered
+	 * running to wear a bore to WORN. That is the correct shape for an optional
+	 * part: a long-term consequence a player can knowingly accept, never a trap.
+	 * Filter durability is deliberately not part of this milestone.
 	 */
-	public static final float WEAR_MULTIPLIER_UNFILTERED = 4.0F;
+	public static final float WEAR_MULTIPLIER_UNFILTERED = 8.0F;
 
 	/**
 	 * Speed at which the engine is designed to run continuously - its own
@@ -977,26 +1327,38 @@ public final class EngineTuning {
 	 * that is exactly the situation this is for - an engine geared up by a network
 	 * far stronger than itself is being destroyed, and should be.
 	 *
-	 * <p>At Create's default 256 RPM ceiling the factor is about 4x, on top of
-	 * four times the revolutions of an idling engine: roughly sixteen times the
-	 * wear rate, which makes sustained overspeed the fastest way to ruin a
-	 * well-oiled engine. It is also continuous and quadratic through the rated
-	 * speed, so a spike one RPM over costs essentially nothing - there is no
-	 * cliff to fall off.
+	 * <p>At Create's default 256 RPM ceiling the factor is about 10x, on top of
+	 * four times the revolutions of an idling engine: roughly forty times the wear
+	 * rate, which makes sustained overspeed the fastest way to ruin a well-oiled
+	 * engine and the reason a healthy engine can still be destroyed at all.
+	 *
+	 * <p>Continuous and quadratic <i>through</i> the rated speed, which is the
+	 * property that matters far more than the coefficient: the curve's slope is
+	 * zero exactly where the governor sits, so the cost of overshooting is
+	 * proportional to the square of how far over. A spike to 195 RPM costs 1.4 %
+	 * extra and a governor ripple costs less than that, while 256 RPM costs
+	 * everything. There is no threshold anywhere to fall off.
 	 */
-	public static final float OVERSPEED_WEAR_COEFFICIENT = 24.0F;
+	public static final float OVERSPEED_WEAR_COEFFICIENT = 80.0F;
 
 	/**
 	 * How much a fully loaded network adds to bearing wear, and to cylinder wear.
 	 *
-	 * <p>Bearings carry the load, so they feel it much more: a full load is 1.9x
-	 * on the bearings and 1.4x in the bores. Both are linear in the engine's
-	 * existing normalised load factor - the network's absolute stress figure is
-	 * deliberately never used here, because it scales with speed and the wear
-	 * model already has a speed term.
+	 * <p>Bearings carry the load, so they feel it more: a full load is 1.6x on the
+	 * bearings and 1.25x in the bores. Both are linear in the engine's existing
+	 * normalised load factor - the network's absolute stress figure is deliberately
+	 * never used here, because it scales with speed and the wear model already has
+	 * a speed term.
+	 *
+	 * <p>Deliberately modest, and deliberately <i>not</i> in the same league as the
+	 * lubrication and overspeed terms. <b>Load is not abuse.</b> An engine exists to
+	 * power machinery, and an engine hauling a full network with oil in it is doing
+	 * exactly what it was built to do: it should cost a little more bearing life
+	 * than freewheeling, and it should never approach what running the same engine
+	 * dry costs. A player who works an engine hard is playing the game correctly.
 	 */
-	public static final float BEARING_LOAD_WEAR_COEFFICIENT = 0.9F;
-	public static final float CYLINDER_LOAD_WEAR_COEFFICIENT = 0.4F;
+	public static final float BEARING_LOAD_WEAR_COEFFICIENT = 0.6F;
+	public static final float CYLINDER_LOAD_WEAR_COEFFICIENT = 0.25F;
 
 	// --- wear: what the player is warned about ------------------------------
 
@@ -1085,10 +1447,13 @@ public final class EngineTuning {
 	 * System property that multiplies every wear rate, for development and manual
 	 * testing only.
 	 *
-	 * <p>Real wear is measured in tens of hours, which makes testing it by playing
-	 * impossible. Setting {@code -Dengineered_combustion.wearMultiplier=2000} on a
-	 * development client compresses a whole engine's life into a couple of
-	 * minutes, which is what the milestone's manual test matrix needs.
+	 * <p>Real wear is measured in thousands of hours, which makes testing it by
+	 * playing impossible. Setting
+	 * {@code -Dengineered_combustion.wearMultiplier=100000} on a development client
+	 * compresses a whole engine's life into a couple of minutes, which is what the
+	 * milestone's manual test matrix needs. The 13.1 rebalance is why that is
+	 * {@link #MAX_WEAR_MULTIPLIER} rather than the 2000 it used to be: against a
+	 * baseline of some 2,800 hours, 2000x is an hour and a half.
 	 *
 	 * <p>A JVM property rather than a command or a config, deliberately: it cannot
 	 * be reached from inside a running game, so there is no cheat button on a
@@ -1163,6 +1528,11 @@ public final class EngineTuning {
 	 */
 	public static float coastDragTorqueAt(float rpm, LubricationState lubrication) {
 		return frictionTorqueAt(rpm, lubrication) * (COAST_FRICTION_MULTIPLIER - 1.0F) + PUMPING_DRAG_TORQUE;
+	}
+
+	/** Comparator output of a tank: 0 only when empty, 15 only when full. */
+	public static int comparatorLevel(int amount, int capacity) {
+		return amount <= 0 || capacity <= 0 ? 0 : 1 + (int) (Math.min(amount, capacity) * 14L / capacity);
 	}
 
 	/**
@@ -1286,9 +1656,8 @@ public final class EngineTuning {
 	 * without moving the speed the engine settles at, so every equilibrium the
 	 * throttle promises still holds.
 	 */
-	public static float compressionTorqueAt(float localCrankAngleDegrees) {
-		double theta = Math.toRadians(localCrankAngleDegrees);
-		return (float) (-COMPRESSION_PEAK_TORQUE * Math.sin(theta) * (1.0D - Math.cos(theta)) / 2.0D);
+	public static float compressionTorqueAt(float localCycleAngleDegrees) {
+		return COMPRESSION_PEAK_TORQUE * FourStrokeCycle.gasSpringShape(localCycleAngleDegrees);
 	}
 
 	public static float clamp01(float value) {
@@ -1356,6 +1725,29 @@ public final class EngineTuning {
 	 * it exists now so that crossing it later is a tuning change rather than an
 	 * audio rewrite.
 	 */
+	/**
+	 * How much louder one combustion pulse is because there are few of them.
+	 *
+	 * <p>Full {@link #SOUND_COMBUSTION_SPARSE_GAIN} at and below
+	 * {@link #SOUND_COMBUSTION_SPARSE_RATE_HZ}, sliding to 1.0 by
+	 * {@link #SOUND_COMBUSTION_DENSE_RATE_HZ}. So a four-stroke single, whose every
+	 * bang has a whole cycle of silence to carry, is deliberate; an inline-4, whose
+	 * bangs carry each other, is untouched.
+	 *
+	 * <p><b>It scales pulses, it never adds them.</b> The rate it reads is measured
+	 * from the events themselves, so an engine that stops firing gets a louder next
+	 * bang, not a fabricated one.
+	 */
+	public static float combustionSparseGain(float rateHz) {
+		if (rateHz <= SOUND_COMBUSTION_SPARSE_RATE_HZ)
+			return SOUND_COMBUSTION_SPARSE_GAIN;
+		if (rateHz >= SOUND_COMBUSTION_DENSE_RATE_HZ)
+			return 1.0F;
+		float t = (rateHz - SOUND_COMBUSTION_SPARSE_RATE_HZ)
+			/ (SOUND_COMBUSTION_DENSE_RATE_HZ - SOUND_COMBUSTION_SPARSE_RATE_HZ);
+		return SOUND_COMBUSTION_SPARSE_GAIN + (1.0F - SOUND_COMBUSTION_SPARSE_GAIN) * t;
+	}
+
 	public static float combustionLoopBlend(float rateHz) {
 		if (rateHz <= SOUND_COMBUSTION_PULSE_MAX_RATE_HZ)
 			return 0.0F;
@@ -1367,17 +1759,20 @@ public final class EngineTuning {
 	 * How long the engine may go without a combustion event, at a given speed, and
 	 * still count as actively generating.
 	 *
-	 * <p>Scaled by the firing interval - see
-	 * {@link #GENERATION_COMBUSTION_REVOLUTIONS} - and hard-capped, so it is
-	 * neither too tight at idle nor open-ended on a crawling engine.
+	 * <p>Scaled by one cylinder's own firing interval - see
+	 * {@link #GENERATION_COMBUSTION_CYCLES} - so it is neither too tight at idle nor
+	 * open-ended on a crawling engine.
 	 */
 	public static int generationCombustionAllowanceTicks(float rpm) {
-		float speed = Math.abs(rpm);
-		if (speed < REST_RPM)
-			return GENERATION_COMBUSTION_LIMIT_TICKS;
-		// 1200 = 60 s/min * 20 ticks/s, so this is ticks per revolution.
-		float ticksPerRevolution = 1200.0F / speed;
-		int allowance = Math.round(GENERATION_COMBUSTION_REVOLUTIONS * ticksPerRevolution) + 2;
+		// Clamped at the stall speed rather than ceilinged at a constant: below it the
+		// engine is not running, so no budget larger than the one it would have AT it
+		// can describe a healthy cylinder. That single clamp is what lets the allowance
+		// follow a four-stroke's genuinely long idle interval without ever letting a
+		// crawling engine hold its capacity open.
+		float speed = Math.max(Math.abs(rpm), STALL_RPM);
+		// 1200 = 60 s/min * 20 ticks/s, so this is ticks per revolution; a cycle is two.
+		float ticksPerCycle = 2.0F * 1200.0F / speed;
+		int allowance = Math.round(GENERATION_COMBUSTION_CYCLES * ticksPerCycle) + 2;
 		return Math.min(allowance, GENERATION_COMBUSTION_LIMIT_TICKS);
 	}
 
