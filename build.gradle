@@ -87,6 +87,16 @@ neoForge {
             systemProperty("neoforge.enabledGameTestNamespaces", "${mod_id}_gametest")
         }
 
+        // A client that builds running engines, photographs them and quits. For looking
+        // at the real rendering; see Showcase.
+        showcase {
+            client()
+            gameDirectory = project.file("run/showcase")
+            sourceSet = sourceSets.gameTest
+            loadedMods = [mods."${mod_id}", mods."${mod_id}_gametest"]
+            systemProperty("engineered_combustion.showcase", "true")
+        }
+
         data {
             data()
             loadedMods = [mods."${mod_id}"]

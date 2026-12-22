@@ -2556,7 +2556,7 @@ def main():
     write("item/radiator.json",
           model({**RAD_TEX, **FAN_TEX, "particle": "radiator_tank"},
                 [shift(x, 1.5, 0, 0) for x in rad + fan],
-                display=gui_scale(0.62, (30, 315, 0))))
+                display=gui_scale(0.62, (30, 45, 0))))
     # The throttle lever is drawn by the block entity renderer in world, so the
     # item has to carry a static copy of it or the icon shows a carburetor with
     # a bare throttle shaft. It is placed at the lever's fully closed angle of
