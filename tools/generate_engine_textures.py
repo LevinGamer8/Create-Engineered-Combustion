@@ -529,6 +529,62 @@ def t_oil_sump():
     return px
 
 
+def t_radiator_tank():
+    """Header and bottom tank: pressed brass sheet under dull black radiator paint.
+
+    Painted, as every radiator of the kind was, and chipped back to the metal in a
+    few places - which is what keeps a dark box from reading as another casting.
+    """
+    px = blank()
+    base = (58, 60, 62)
+    fill(px, base)
+    rng = Rng(401)
+    mottle(px, rng, ((4, 6), (8, 4), (16, 2)))
+    noise(px, rng, 3)
+    rect(px, 0, 1, S, 2, shade(base, 22))
+    rect(px, 0, 15, S, 16, shade(base, 14))          # the rolled seam
+    rect(px, 0, 16, S, 17, shade(base, -16))
+    specks(px, rng, 10, 26)
+    for _ in range(7):
+        x, y = rng.rint(1, S - 4), rng.rint(1, S - 3)
+        rect(px, x, y, x + rng.rint(1, 2), y + 1, shade(BRASS, -26))
+    border(px, 12, -16)
+    return px
+
+
+def t_radiator_core():
+    """Fin and tube: upright water tubes with thin fins packed between them."""
+    px = blank()
+    dark = (30, 31, 33)
+    fill(px, dark)
+    rng = Rng(409)
+    for y in range(S):
+        if y % 2 == 0:
+            rect(px, 0, y, S, y + 1, shade(dark, 30 + (y // 2 % 3) * 4))
+    for x in range(1, S, 4):
+        rect(px, x, 0, x + 1, S, shade(dark, 62))
+        rect(px, x + 1, 0, x + 2, S, shade(dark, 18))
+    noise(px, rng, 4)
+    # A few fins bent over by whatever last came through the front.
+    for _ in range(5):
+        x, y = rng.rint(2, S - 5), rng.rint(1, S - 2)
+        rect(px, x, y, x + 2, y + 1, shade(dark, 54))
+    return px
+
+
+def t_radiator_hose():
+    """Fabric-reinforced black rubber, ribbed along its length."""
+    px = blank()
+    rubber = (38, 37, 38)
+    fill(px, rubber)
+    rng = Rng(419)
+    for x in range(0, S, 4):
+        rect(px, x, 0, x + 1, S, shade(rubber, 16))
+        rect(px, x + 3, 0, x + 4, S, shade(rubber, -12))
+    noise(px, rng, 3)
+    return px
+
+
 def t_intake_manifold():
     """Intake manifold, runner and intake valve guide: clean cast alloy.
 
@@ -1074,6 +1130,9 @@ TEXTURES = {
     "block/carburetor": t_carburetor,
     "block/brass": t_brass,
     "block/oil_sump": t_oil_sump,
+    "block/radiator_tank": t_radiator_tank,
+    "block/radiator_core": t_radiator_core,
+    "block/radiator_hose": t_radiator_hose,
     "block/intake_manifold": t_intake_manifold,
     "block/exhaust_manifold": t_exhaust_manifold,
     "block/exhaust_steel": t_exhaust_steel,

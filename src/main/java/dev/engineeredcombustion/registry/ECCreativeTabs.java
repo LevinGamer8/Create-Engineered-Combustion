@@ -36,6 +36,7 @@ public class ECCreativeTabs {
 				output.accept(ECItems.CARBURETOR.get());
 				output.accept(ECItems.AIR_FILTER.get());
 				output.accept(ECItems.OIL_SUMP.get());
+				output.accept(ECItems.RADIATOR.get());
 				output.accept(ECItems.REDSTONE_CONTROL_MODULE.get());
 				output.accept(ECItems.OIL_SHALE.get());
 				output.accept(ECItems.CRUSHED_OIL_SHALE.get());

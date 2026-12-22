@@ -4,6 +4,7 @@ import com.simibubi.create.content.equipment.wrench.IWrenchable;
 import com.simibubi.create.foundation.block.IBE;
 
 import dev.engineeredcombustion.content.engine.EngineComponents;
+import dev.engineeredcombustion.content.engine.EngineTuning;
 import dev.engineeredcombustion.content.engine.crankshaft.CrankshaftBlockEntity;
 import dev.engineeredcombustion.content.engine.cylinder.CylinderBlock;
 import dev.engineeredcombustion.foundation.EngineAxis;
@@ -190,6 +191,20 @@ public class CarburetorBlock extends Block implements IBE<CarburetorBlockEntity>
 		if (level.isLoaded(crankshaftPos)
 			&& level.getBlockEntity(crankshaftPos) instanceof CrankshaftBlockEntity crankshaft)
 			crankshaft.onSurroundingsChanged();
+	}
+
+	@Override
+	protected boolean hasAnalogOutputSignal(BlockState state) {
+		return true;
+	}
+
+	/** How much usable fuel is left: 0 empty, 15 full. */
+	@Override
+	protected int getAnalogOutputSignal(BlockState state, Level level, BlockPos pos) {
+		return level.getBlockEntity(pos) instanceof CarburetorBlockEntity carburetor && carburetor.holdsValidFuel()
+			? EngineTuning.comparatorLevel(carburetor.getFluid()
+				.getAmount(), carburetor.getCapacity())
+			: 0;
 	}
 
 	@Override

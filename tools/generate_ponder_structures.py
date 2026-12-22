@@ -190,6 +190,7 @@ ENGINES = {
     "inline_engines": ((2, 2, 2), 4, "last"),
     "engine_controls": ((3, 2, 2), 1, "first"),
     "engine_maintenance": ((2, 2, 2), 4, "first"),
+    "temperature_and_cooling": ((2, 2, 2), 4, "first"),
     "diagnosing_an_engine": ((3, 2, 2), 2, "first"),
     "the_four_stroke_cycle": ((3, 2, 2), 1, "first"),
 }
@@ -297,6 +298,19 @@ def fuel_and_lubrication():
     return s
 
 
+def temperature_and_cooling():
+    """An inline-4, and a Radiator level with its Cylinders at the free end."""
+    size = (8, 6, 5)
+    s = Structure(size)
+    base_plate(s, size)
+    first = place_engine(s, "temperature_and_cooling")[0]
+    # EngineComponents.findRadiator: the cylinder position one block beyond the end,
+    # facing away from the engine.
+    s.set(offset((first[0] - 1, first[1], first[2]), OFFSETS["cylinder"]),
+          block(me("radiator"), facing="west"))
+    return s
+
+
 def starting_an_engine():
     """An inline-1 with a Create Hand Crank on the far end of the shaft."""
     size = (7, 6, 5)
@@ -386,6 +400,7 @@ SCENES = {
     "inline_engines": inline_engines,
     "engine_controls": engine_controls,
     "engine_maintenance": engine_maintenance,
+    "temperature_and_cooling": temperature_and_cooling,
     "diagnosing_an_engine": diagnosing_an_engine,
     "the_four_stroke_cycle": the_four_stroke_cycle,
     "from_shale_to_fuel": from_shale_to_fuel,

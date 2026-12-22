@@ -162,6 +162,14 @@ ASSEMBLIES = {
         ("spark_plug_x.json", (16, 16, 0)),
         ("flywheel_wheel_x.json", (32, 0, 0)),
     ],
+    "an inline-1 with its radiator": [
+        ("radiator.json", (-16, 16, 0)),
+        ("radiator_fan.json", (-16, 16, 0)),
+        ("crankshaft.json", (0, 0, 0)),
+        ("cylinder.json", (0, 16, 0)),
+        ("spark_plug_x.json", (0, 16, 0)),
+        ("carburetor.json", (0, 32, 0)),
+    ],
 }
 
 
@@ -879,6 +887,35 @@ def check_rod_clear():
     return problems
 
 
+def check_radiator():
+    """The fan turns free of everything, and both hoses reach the engine.
+
+    The fan is measured as the ring each of its boxes sweeps about the shaft, so
+    this holds at every angle rather than at the ones somebody thought to try.
+    """
+    problems = []
+    static = placed("radiator.json", (0, 0, 0))
+    engine = placed("cylinder.json", (16, 0, 0)) + placed("spark_plug_x.json", (16, 0, 0))
+    for blade in placed("radiator_fan.json", (0, 0, 0)):
+        if next(iter(blade["faces"].values()))["texture"] != "#blade":
+            continue                    # the hub and shaft are round, and meant to enter the pump
+        lo, hi = box(blade)
+        reach = max(math.hypot(y - 8, z - 8) for y in (lo[1], hi[1]) for z in (lo[2], hi[2]))
+        for other in static + engine:
+            olo, ohi = box(other)
+            if min(hi[0], ohi[0]) - max(lo[0], olo[0]) <= 1e-6:
+                continue
+            if _distance_to_box(8, 8, olo, ohi) < reach:
+                problems.append(f"radiator fan sweeps to {reach:.2f}, through {olo}->{ohi}")
+    ends = [box(e) for e in static if box(e)[1][0] > 16.0]
+    if not ends:
+        problems.append("nothing of the radiator reaches the engine")
+    for lo, hi in ends:
+        if not any(intersects((lo, hi), box(e)) for e in engine):
+            problems.append(f"{lo}->{hi} ends in the air instead of on the engine")
+    return problems
+
+
 def check_references():
     """Every reference an asset makes has to land on something that exists.
 
@@ -1013,6 +1050,13 @@ def main():
     for problem in flow:
         print("      " + problem)
     bad += len(flow)
+
+    radiator = check_radiator()
+    print(f"\n{'ok ' if not radiator else 'BAD'} radiator - fan clear all the way round,"
+          " hoses, pump and stays landing on the engine")
+    for problem in radiator:
+        print("      " + problem)
+    bad += len(radiator)
 
     seams = check_assembly()
     print(f"\n{'ok ' if not seams else 'BAD'} assembled engine - "

@@ -120,6 +120,11 @@ public record PonderEngine(BlockPos controller, Axis axis, int sections, int acc
 		return controller.relative(Direction.get(AxisDirection.NEGATIVE, axis));
 	}
 
+	/** A Radiator on the free end, opposite {@link #flywheel()} and level with the Cylinders. */
+	public BlockPos radiator() {
+		return EngineComponents.cylinderPos(farFlywheel());
+	}
+
 	/** The last crankshaft section, i.e. the far end of the run. */
 	public BlockPos lastCrankshaft() {
 		return crankshaft(sections - 1);

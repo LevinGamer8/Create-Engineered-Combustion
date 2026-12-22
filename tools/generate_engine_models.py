@@ -2303,6 +2303,97 @@ def flywheel_elements():
 
 
 # ===========================================================================
+# RADIATOR - optional water cooling, level with the cylinders at the free end
+# ===========================================================================
+# Authored facing WEST: the core at low x with its face to the open air, the
+# engine beyond x 16. The blockstate turns it for the other three directions and
+# RadiatorRenderer turns the fan and the coolant the same way, so there is one
+# model of each rather than four.
+#
+# The hoses and the pump run past the block's edge on purpose. The barrel stands
+# 1.0 inside its own block and the head 0.6, so a hose that stopped at the seam
+# would end in the air a sixteenth short of the thing it cools.
+RAD_TEX = {"particle": "radiator_tank", "tank": "radiator_tank",
+           "core": "radiator_core", "hose": "radiator_hose", "frame": "crankcase_deck",
+           "steel": "journal", "brass": "brass", "cast": "cast_iron"}
+FAN_TEX = {"particle": "brass", "blade": "brass", "steel": "journal"}
+
+RAD_TOP_HOSE = (14.7, 4.5)       # y, z of the hose off the head's water jacket
+RAD_BOTTOM_HOSE = (2.0, 11.5)    # and of the one back into the bottom of the barrel
+RAD_SHROUD_BORE = 5.7            # half the opening the fan turns in
+FAN_TIP = 5.2                    # reach of a blade
+FAN_BLADE_HALF = 1.1             # half its width: hypot of the two stays in the bore
+# The sight glass: a brass channel on the face, open to the front like the
+# carburetor's float bowl, with the coolant drawn inside it by RadiatorRenderer.
+GAUGE = {"x": (1.8, 3.0), "y": (3.6, 12.2), "z": (12.2, 14.0)}
+
+
+def radiator_elements():
+    e = [
+        el((3.0, 3.2, 1.4), (6.0, 12.6, 14.6), "core"),               # tubes and fins
+        el((2.6, 2.6, 0.6), (6.4, 13.2, 1.6), "frame"),               # side channels
+        el((2.6, 2.6, 14.4), (6.4, 13.2, 15.4), "frame"),
+        el((2.2, 12.4, 0.8), (6.8, 15.4, 15.2), "tank"),              # header tank
+        el((2.6, 15.2, 1.6), (6.4, 15.9, 14.4), "tank"),              # ... and its crown
+        el((2.4, 0.7, 0.8), (6.6, 3.4, 15.2), "tank"),                # bottom tank
+    ]
+    # Filler neck and cap, where the steam comes from.
+    e += round_section_at(4.5, 8.0, 15.7, 16.4, steps(1.1, 0.5, 0.85), "tank")
+    e += round_section_at(4.5, 8.0, 16.4, 17.1, steps(1.5, 0.7, 1.15), "brass")
+    # --- sight glass ---
+    (gx0, gx1), (gy0, gy1), (gz0, gz1) = GAUGE["x"], GAUGE["y"], GAUGE["z"]
+    e += [el((2.6, gy0, gz0), (gx1 + 0.1, gy1, gz1), "brass"),
+          el((gx0, gy0, gz0), (2.7, gy1, gz0 + 0.4), "brass"),
+          el((gx0, gy0, gz1 - 0.4), (2.7, gy1, gz1), "brass"),
+          el((gx0, gy0, gz0 + 0.3), (2.7, gy0 + 0.6, gz1 - 0.3), "brass"),
+          el((gx0, gy1 - 0.6, gz0 + 0.3), (2.7, gy1, gz1 - 0.3), "brass")]
+    # --- fan shroud: a plate on the back of the core with a round-ish opening ---
+    b = RAD_SHROUD_BORE
+    e += frame((5.9, 1.9, 1.5), (7.9, 14.1, 14.5),
+               ((5.0, 8 - b, 8 - b), (9.0, 8 + b, 8 + b)), "frame")
+    k = 1.7
+    for sy in (-1, 1):
+        for sz in (-1, 1):
+            y = sorted((8 + sy * b, 8 + sy * (b - k)))
+            z = sorted((8 + sz * b, 8 + sz * (b - k)))
+            e.append(el((6.0, y[0], z[0]), (7.8, y[1], z[1]), "frame"))
+    # --- hoses, with a clamp at each end ---
+    for (cy, cz), r, x0, x1 in ((RAD_TOP_HOSE, 1.05, 6.6, 17.2),
+                                (RAD_BOTTOM_HOSE, 0.95, 6.4, 17.2)):
+        e += round_section_x(cy, cz, x0, x1, steps(r, r * 0.45, r * 0.78), "hose")
+        for c0 in (7.0, 14.9):
+            e += round_section_x(cy, cz, c0, c0 + 0.7,
+                                 steps(r + 0.22, r * 0.5, (r + 0.22) * 0.78), "steel")
+    # --- water pump on the end of the barrel; its shaft carries the fan ---
+    e += round_section_x(8.0, 8.0, 14.2, 17.2, steps(2.4, 1.1, 1.8), "cast")
+    e += round_section_x(8.0, 8.0, 12.9, 14.3, steps(1.5, 0.7, 1.15), "cast")
+    # --- stays from the header tank and the bottom tank to the engine ---
+    e.append(el((6.4, 12.7, 1.1), (17.2, 13.4, 1.8), "steel"))
+    e.append(el((6.4, 2.6, 14.0), (17.2, 3.3, 14.7), "steel"))
+    return e
+
+
+def radiator_fan_elements():
+    """Four broad blades on a hub, on the pump's own shaft.
+
+    Each blade is two slabs a little apart along the shaft, the near one leading:
+    the pitch of a pressed-steel fan, in the only shapes a block model has.
+    """
+    e = round_section_x(8.0, 8.0, 8.5, 13.1, steps(0.8, 0.36, 0.6), "steel")
+    e += round_section_x(8.0, 8.0, 8.3, 10.3, steps(1.7, 0.75, 1.3), "steel")
+    w, t = FAN_BLADE_HALF, FAN_TIP
+    for sign in (-1, 1):
+        near, far = sorted((8 + sign * 1.4, 8 + sign * t))
+        # Two on y, two on z; the leading half always on the same side of travel.
+        for lead, x in ((-1, 8.6), (1, 9.4)):
+            a = sorted((8.0, 8.0 + sign * lead * w))
+            e.append(el((x, near, a[0]), (x + 0.6, far, a[1]), "blade"))
+            c = sorted((8.0, 8.0 - sign * lead * w))
+            e.append(el((x, c[0], near), (x + 0.6, c[1], far), "blade"))
+    return e
+
+
+# ===========================================================================
 def main():
     case = crankcase_elements(ignition_on=False)
     case_lit = crankcase_elements(ignition_on=True)
@@ -2428,6 +2519,11 @@ def main():
     write("block/flywheel_wheel_z.json",
           model(FLY_TEX, [transpose(x) for x in fly]))
 
+    rad = radiator_elements()
+    fan = radiator_fan_elements()
+    write("block/radiator.json", model(RAD_TEX, rad))
+    write("block/radiator_fan.json", model(FAN_TEX, fan))
+
     # The flywheel block itself draws nothing: every part of it turns, so all
     # of its geometry lives in the block entity renderer. Same shape as
     # vanilla's chest model, which is also renderer-only.
@@ -2456,6 +2552,11 @@ def main():
     write("item/oil_sump.json",
           model(SUMP_TEX, sump + [shift(x, 0, 16, 0) for x in oil_pan_elements(0.5)]))
     write("item/cylinder.json", model(CYL_TEX, cyl))
+    # Turned so the icon shows the core's face, which is what says "radiator".
+    write("item/radiator.json",
+          model({**RAD_TEX, **FAN_TEX, "particle": "radiator_tank"},
+                [shift(x, 1.5, 0, 0) for x in rad + fan],
+                display=gui_scale(0.62, (30, 315, 0))))
     # The throttle lever is drawn by the block entity renderer in world, so the
     # item has to carry a static copy of it or the icon shows a carburetor with
     # a bare throttle shaft. It is placed at the lever's fully closed angle of

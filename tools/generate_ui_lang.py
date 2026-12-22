@@ -58,6 +58,14 @@ TOOLTIPS = {
         ("Holds Engine Oil for lubrication.",
          "Fasst Motoröl für die Schmierung."),
     ],
+    "radiator": [
+        ("Optional water cooling. Filled with Water.",
+         "Optionale Wasserkühlung. Wird mit Wasser gefüllt."),
+        ("Stands level with the Cylinders, opposite the Flywheel.",
+         "Steht auf Höhe der Zylinder, gegenüber dem Schwungrad."),
+        ("Worth it on big engines that work hard.",
+         "Lohnt sich bei großen Motoren unter hoher Last."),
+    ],
     "air_filter": [
         ("Optional.",
          "Optional."),
@@ -108,6 +116,10 @@ TOOLTIPS = {
     ],
 }
 
+# Names of blocks added since this table existed; the older ones are in the
+# language files directly.
+NAMES = {"block": {"radiator": ("Radiator", "Kühler")}}
+
 # ===========================================================================
 # CONTEXTUAL FEEDBACK - the action bar, never the chat
 # ===========================================================================
@@ -129,6 +141,30 @@ MESSAGES = {
     "gui.camshaft_already_installed": (
         "This engine already has a Camshaft.",
         "Dieser Motor hat bereits eine Nockenwelle."),
+
+    # Temperature and cooling, on the goggles
+    "gui.temperature": ("Temperature: %s \u00b0C (%s)", "Temperatur: %s \u00b0C (%s)"),
+    "gui.thermal.cold": ("Cold", "Kalt"),
+    "gui.thermal.normal": ("Normal", "Normal"),
+    "gui.thermal.hot": ("Hot", "Heiß"),
+    "gui.thermal.overheating": ("Overheating", "Überhitzt"),
+    "gui.cooling": ("Cooling: %s", "Kühlung: %s"),
+    "gui.cooling.air": ("Air", "Luft"),
+    "gui.cooling.water": ("Water, %s / %s mB", "Wasser, %s / %s mB"),
+    "gui.cooling.no_coolant": ("Radiator is empty", "Kühler ist leer"),
+    "gui.cooling.hint": (
+        "Less load or throttle, or a Radiator, brings it down.",
+        "Weniger Last oder Gas senkt sie, oder ein Kühler."),
+    "gui.wear_risk.overheating": ("Overheating", "Überhitzung"),
+    "gui.wear_risk.cold": ("Not warmed up", "Noch nicht warm"),
+    "gui.radiator": ("Radiator", "Kühler"),
+    "gui.radiator.no_engine": ("Not connected to an engine", "Mit keinem Motor verbunden"),
+    "gui.radiator.flywheel_end": (
+        "No drive for the fan at the Flywheel end",
+        "Am Schwungradende gibt es keinen Lüfterantrieb"),
+    "gui.radiator.placement_hint": (
+        "Place it against an end Cylinder, opposite the Flywheel.",
+        "Setze ihn an einen Endzylinder, gegenüber dem Schwungrad."),
 
     # Layout limits
     "gui.one_flywheel_only": (
@@ -180,6 +216,10 @@ def merge(filename, additions):
 
 def main():
     english, deutsch = {}, {}
+    for kind, names in NAMES.items():
+        for name, (en, de) in names.items():
+            english[f"{kind}.{NS}.{name}"] = en
+            deutsch[f"{kind}.{NS}.{name}"] = de
 
     for item, lines in TOOLTIPS.items():
         for index, (en, de) in enumerate(lines, start=1):

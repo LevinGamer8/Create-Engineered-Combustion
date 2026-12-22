@@ -130,7 +130,7 @@ public class CarburetorRenderer implements BlockEntityRenderer<CarburetorBlockEn
 	 */
 	private static void renderThrottleLever(CarburetorBlockEntity be, BlockState state, boolean turned, PoseStack ms,
 		MultiBufferSource buffer, int light) {
-		float angle = (float) Math.toRadians(EngineTuning.throttleLeverDegrees(be.getThrottle()));
+		float angle = (float) Math.toRadians(EngineTuning.throttleLeverDegrees(be.getEffectiveThrottle()));
 
 		// Turned, the shaft this lever sits on runs along Z instead of X - so the
 		// lever swings about Z, its own model is the quarter-turned copy, and the

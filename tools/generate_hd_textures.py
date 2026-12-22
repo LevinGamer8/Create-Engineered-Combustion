@@ -875,6 +875,54 @@ def m_oil_pan(n):
     return t
 
 
+def m_radiator_tank(n):
+    """Black radiator paint over pressed brass, chipped where it has been knocked."""
+    t = Tex(n, (58, 60, 62), smooth=0.5, f0=DIELECTRIC)
+    t.h += np.clip(t.noise(402, beta=2.4, lo=1, hi=8), -1, 1) * 0.12      # dents in the sheet
+    t.brighten(t.noise(403, beta=1.8, lo=3, hi=40) * 4)
+    seam = t.band(15, 16.2)
+    t.h += seam * 0.6
+    t.brighten(seam * 12)
+    chips = np.clip(t.noise(404, beta=1.1, lo=5, hi=60) - 2.0, 0, 1)
+    t.h -= chips * 0.2
+    t.paint(chips, base.BRASS, 0.9)
+    t.set("f0", np.clip(chips * 2, 0, 1), ALBEDO_METAL)
+    dust = np.clip((t.Y - 18) / 14, 0, 1) * np.clip(t.noise(405, beta=2.0, lo=2, hi=24) * 0.4 + 0.5, 0, 1)
+    t.paint(dust, (104, 94, 80), 0.25)
+    t.smooth -= dust * 0.25
+    bevel(t, 0.8, 0.5)
+    return t
+
+
+def m_radiator_core(n):
+    """Upright tubes, one every four texels, and the fins between them."""
+    t = Tex(n, (46, 47, 50), smooth=0.42, f0=ALBEDO_METAL)
+    fins = 0.5 + 0.5 * np.cos(t.Y * np.pi)                 # one every two base texels
+    t.h += fins * 0.5
+    t.brighten(fins * 30 - 22)
+    tube = np.clip(1 - np.abs((t.X % 4.0) - 1.5) / 0.8, 0, 1)
+    t.h += tube * 0.9
+    t.paint(np.clip(tube * 1.6, 0, 1), (104, 104, 104), 0.8)
+    bent = np.clip(t.noise(411, beta=1.4, lo=4, hi=30) - 1.7, 0, 1) * (1 - tube)
+    t.brighten(bent * 26)
+    dust = np.clip(t.noise(412, beta=2.0, lo=2, hi=20) * 0.4 + 0.2, 0, 1)
+    t.paint(dust, (110, 98, 80), 0.18)
+    t.smooth -= dust * 0.2
+    return t
+
+
+def m_radiator_hose(n):
+    """Ribbed rubber: matt, dark, and slightly perished."""
+    t = Tex(n, (38, 37, 38), smooth=0.2, f0=DIELECTRIC)
+    rib = 0.5 + 0.5 * np.cos(t.X * np.pi / 2.0)
+    t.h += rib * 0.6
+    t.brighten(rib * 16 - 8)
+    weave = np.sin(t.X * 9) * np.sin(t.Y * 9)
+    t.h += weave * 0.05
+    t.brighten(weave * 3 + t.noise(421, beta=1.6, lo=3, hi=60) * 3)
+    return t
+
+
 MATERIALS = {
     "cast_iron": m_cast_iron,
     "crankshaft": m_crankcase,
@@ -893,6 +941,9 @@ MATERIALS = {
     "carburetor": m_carburetor,
     "brass": m_brass,
     "oil_sump": m_oil_sump,
+    "radiator_tank": m_radiator_tank,
+    "radiator_core": m_radiator_core,
+    "radiator_hose": m_radiator_hose,
     "intake_manifold": m_intake_manifold,
     "intake_port": m_intake_port,
     "exhaust_manifold": m_exhaust_manifold,

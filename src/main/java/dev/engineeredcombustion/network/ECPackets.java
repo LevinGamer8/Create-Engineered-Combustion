@@ -31,7 +31,7 @@ public final class ECPackets {
 	 * connection between two installations whose versions disagree, which is a far
 	 * better failure than a silently misread packet.
 	 */
-	private static final String VERSION = "2";
+	private static final String VERSION = "3";
 
 	/** Registered from the mod event bus - see {@code EngineeredCombustion}. */
 	public static void register(RegisterPayloadHandlersEvent event) {

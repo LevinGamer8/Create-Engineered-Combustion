@@ -63,6 +63,8 @@ public final class EngineEventTracker {
 	 * <p>Long enough that a cylinder dropping out for one revolution during a start
 	 * does not read as "running on three", short enough to feel immediate.
 	 */
+	/** Long enough that touching the limit on a hill does not count. */
+	public static final int OVERHEATING_WINDOW_TICKS = 20 * 15;
 	public static final int STEADY_RUNNING_WINDOW_TICKS = 20 * 5;
 
 	/** Load at or above this counts as "heavily loaded" for the abuse window. */
@@ -86,6 +88,8 @@ public final class EngineEventTracker {
 	private boolean dryLatched;
 	private boolean allOutLatched;
 	private boolean steadyLatched;
+	private int overheatingTicks;
+	private boolean overheatingLatched;
 
 	/** The worst condition this engine has been <i>seen to reach</i> while operating. */
 	private WearCondition reportedMechanical = WearCondition.PRISTINE;
@@ -266,6 +270,26 @@ public final class EngineEventTracker {
 	}
 
 	/**
+	 * Reports an engine that has been kept running too hot, once per episode.
+	 *
+	 * <p>Separate from {@link #tick} because it depends on nothing tick() tracks.
+	 *
+	 * @return the event, or null - which is the answer on almost every tick
+	 */
+	public EngineEventRecord overheating(boolean runningTooHot, int cylinderCount, int activeCylinders,
+		WearCondition overall) {
+		if (!runningTooHot) {
+			overheatingTicks = 0;
+			overheatingLatched = false;
+			return null;
+		}
+		if (overheatingLatched || ++overheatingTicks < OVERHEATING_WINDOW_TICKS)
+			return null;
+		overheatingLatched = true;
+		return EngineEventRecord.abuse(AbuseKind.OVERHEATED, cylinderCount, activeCylinders, overall);
+	}
+
+	/**
 	 * Records that maintenance improved this engine, and by how much.
 	 *
 	 * <p>Called from the interaction that replaced the part rather than from the
@@ -323,6 +347,8 @@ public final class EngineEventTracker {
 	public enum AbuseKind {
 		/** Turning, with nothing in the sump, for a sustained period. */
 		DRY("dry"),
+		/** Kept running for a good while above its temperature limit. */
+		OVERHEATED("overheated"),
 		/** Dry and oversped and heavily loaded, all at once, for a sustained period. */
 		ALL_OUT("all_out");
 

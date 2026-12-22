@@ -2,6 +2,7 @@ package dev.engineeredcombustion.registry;
 
 import dev.engineeredcombustion.EngineeredCombustion;
 import dev.engineeredcombustion.content.engine.carburetor.CarburetorBlock;
+import dev.engineeredcombustion.content.engine.cooling.RadiatorBlock;
 import dev.engineeredcombustion.content.engine.crankshaft.CrankshaftBlock;
 import dev.engineeredcombustion.content.engine.cylinder.CylinderBlock;
 import dev.engineeredcombustion.content.engine.flywheel.EngineFlywheelBlock;
@@ -35,6 +36,10 @@ public class ECBlocks {
 
 	public static final DeferredHolder<Block, OilSumpBlock> OIL_SUMP =
 		BLOCKS.register("oil_sump", () -> new OilSumpBlock(metal().noOcclusion()));
+
+	/** Optional water cooling, in front of the engine's free end. */
+	public static final DeferredHolder<Block, RadiatorBlock> RADIATOR =
+		BLOCKS.register("radiator", () -> new RadiatorBlock(metal().noOcclusion()));
 
 	/**
 	 * The mod's one worldgen block: a petroleum-bearing sedimentary rock, and the

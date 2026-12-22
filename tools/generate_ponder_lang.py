@@ -61,6 +61,7 @@ TRANSLATIONS = {
     # scene titles
     "Building a Basic Engine": "Einen einfachen Motor bauen",
     "Fuel and Lubrication": "Treibstoff und Schmierung",
+    "Temperature and Cooling": "Temperatur und Kühlung",
     "Starting an Engine": "Einen Motor starten",
     "Inline Engines": "Reihenmotoren",
     "Engine Controls": "Motorsteuerung",
@@ -133,6 +134,22 @@ TRANSLATIONS = {
         "Trockenlauf kann einen Motor ernsthaft beschädigen.",
     "The engine runs without an Air Filter, but long-term cylinder wear increases.":
         "Der Motor läuft auch ohne Luftfilter, aber der Zylinderverschleiß steigt langfristig.",
+
+    # temperature_and_cooling
+    "Every combustion heats the engine, and a cold engine wears faster until it is warm.":
+        "Jede Verbrennung heizt den Motor, und kalt verschleißt er schneller, bis er warm ist.",
+    "Air alone keeps a small engine at a healthy temperature.":
+        "Einem kleinen Motor genügt die Luft für eine gesunde Temperatur.",
+    "A big engine held at full load overheats: it loses power and wears quickly.":
+        "Ein großer Motor unter dauernder Volllast überhitzt: Er verliert Leistung und verschleißt schnell.",
+    "A Radiator goes against an end Cylinder, on the end opposite the Flywheel.":
+        "Ein Kühler kommt an einen Endzylinder, auf der Seite gegenüber dem Schwungrad.",
+    "Fill it with Water, from a bucket or from Create's pipes.":
+        "Fülle ihn mit Wasser, aus einem Eimer oder über Create-Rohre.",
+    "An overheated engine boils its Water away, and an empty Radiator cools nothing.":
+        "Ein überhitzter Motor verkocht sein Wasser, und ein leerer Kühler kühlt nichts.",
+    "Engineer's Goggles show the temperature, and a Comparator reads it from any Cylinder.":
+        "Die Ingenieursbrille zeigt die Temperatur, und ein Komparator liest sie an jedem Zylinder.",
 
     # starting_an_engine
     "A fuelled and lubricated engine, with its Ignition already on.":

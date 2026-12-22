@@ -5,6 +5,9 @@ import dev.engineeredcombustion.content.engine.fourstroke.CylinderCycleState;
 import dev.engineeredcombustion.content.engine.fourstroke.FourStrokeCycle;
 import dev.engineeredcombustion.content.engine.fourstroke.FourStrokeFiringOrder;
 import dev.engineeredcombustion.content.engine.fourstroke.FourStrokePhase;
+import dev.engineeredcombustion.content.engine.thermal.CoolantSupply;
+import dev.engineeredcombustion.content.engine.thermal.EngineThermal;
+import dev.engineeredcombustion.content.engine.thermal.ThermalMath;
 
 /**
  * The authoritative mechanical state of a single engine.
@@ -374,6 +377,9 @@ public final class EngineState {
 	 */
 	private EngineWearInputs wear = EngineWearInputs.PRISTINE;
 
+	/** How hot the engine is. Survives {@link #halt()}: iron does not cool because a block was moved. */
+	private final EngineThermal thermal = new EngineThermal();
+
 	/**
 	 * How many <i>healthy cylinders' worth</i> of output this engine is currently
 	 * providing, quantised, and latched.
@@ -643,6 +649,12 @@ public final class EngineState {
 	 *         rotation therefore has to be updated
 	 */
 	public boolean tickSimulation(EngineInputs inputs, FuelSupply fuel, OilSupply oil, java.util.Random random) {
+		return tickSimulation(inputs, fuel, oil, CoolantSupply.NONE, random);
+	}
+
+	/** The same, for an engine that may have a radiator. */
+	public boolean tickSimulation(EngineInputs inputs, FuelSupply fuel, OilSupply oil, CoolantSupply coolant,
+		java.util.Random random) {
 		this.structureValid = inputs.structureValid();
 		this.ignitionEnabled = inputs.ignitionEnabled();
 		setCylinderCount(inputs.cylinderCount());
@@ -693,6 +705,7 @@ public final class EngineState {
 		boolean ignitedThisTick = false;
 		boolean armedMaskChanged = false;
 		float combustionTorque = 0.0F;
+		float chargeHeat = 0.0F;
 
 		for (int cylinder = 0; cylinder < cylinderCount; cylinder++) {
 			// This cylinder's own view of the ONE engine position, shifted by its own
@@ -775,7 +788,12 @@ public final class EngineState {
 					// covers the running power stroke and the pre-start firing kick with
 					// one multiplication, so a tired engine is both down on power and
 					// harder to start without either being written down separately.
-					powerStrokeStrength[cylinder] = strengthForNewCharges * wear.compressionEfficiency(cylinder);
+					float strength = strengthForNewCharges * wear.compressionEfficiency(cylinder);
+					// The heat of the whole charge, the push of what an engine this hot can
+					// make of it. What overheating takes from the crank does not vanish - it
+					// is precisely the heat that is not being turned into work.
+					chargeHeat += ThermalMath.chargeHeat(throttle, loadFactor, strength, cylinderCount);
+					powerStrokeStrength[cylinder] = strength * thermal.powerFactor();
 					ignitedThisTick = true;
 					ticksSinceCombustion[cylinder] = 0;
 					ticksSinceStartActivity = 0;
@@ -849,6 +867,7 @@ public final class EngineState {
 
 		integrate(combustionTorque, compressionTorqueSum(), EngineTuning.loadDragTorque(loadFactor));
 
+		thermal.tick(inputs.ambientCelsius(), chargeHeat, frictionTorque(), mechanicalRpm, cylinderCount, coolant);
 		expireStaleStartAttempt(anyChargeIgnitable && turningForwards);
 		advancePhase(anyChargeIgnitable, anyPowerStrokeActive, ignitedThisTick);
 
@@ -993,9 +1012,7 @@ public final class EngineState {
 		// bit for bit the arithmetic it always did. Float addition is not associative,
 		// and an engine's stall behaviour at low speed is close enough to the edge for
 		// one ULP to move a tick.
-		float bearingFriction = wear.bearingFrictionMultiplier();
-		float drag = EngineTuning.frictionTorqueAt(simulatedRpm, lubrication) * bearingFriction + loadDragTorque
-			+ coastDragTorque() * bearingFriction;
+		float drag = frictionTorque() + loadDragTorque + coastDragTorque() * wear.bearingFrictionMultiplier();
 		float netTorque = combustionTorque + compressionTorque - Math.signum(simulatedRpm) * drag;
 
 		float next = simulatedRpm + netTorque / EngineTuning.FLYWHEEL_INERTIA;
@@ -1045,6 +1062,16 @@ public final class EngineState {
 	 * while coasting (a power stroke - RUNNING cannot be left while one is live), so
 	 * the client's spin-down traces the server's curve exactly.
 	 */
+	/**
+	 * What the engine's own bearings, rings and oil take out of the crank right now.
+	 *
+	 * <p>The same figure slows the engine and warms it, so a dry or worn engine runs
+	 * hot without anything having to say so.
+	 */
+	private float frictionTorque() {
+		return EngineTuning.frictionTorqueAt(simulatedRpm, lubrication) * wear.bearingFrictionMultiplier();
+	}
+
 	/**
 	 * The multiplier this engine's own drag is currently carrying: worn bearings times
 	 * poor lubrication.
@@ -1452,7 +1479,7 @@ public final class EngineState {
 		for (int cylinder = 0; cylinder < cylinderCount; cylinder++)
 			if ((activeCylinderMask & (1 << cylinder)) != 0)
 				total += wear.compressionEfficiency(cylinder);
-		return total;
+		return total * thermal.powerFactor();
 	}
 
 	/**
@@ -1914,6 +1941,10 @@ public final class EngineState {
 	}
 
 	/** How well lubricated the engine was on the last simulated tick. */
+	public EngineThermal getThermal() {
+		return thermal;
+	}
+
 	public LubricationState getLubrication() {
 		return lubrication;
 	}

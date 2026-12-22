@@ -66,6 +66,7 @@ public class EngineeredCombustionClient {
 		event.registerBlockEntityRenderer(ECBlockEntityTypes.CYLINDER.get(), CylinderRenderer::new);
 		event.registerBlockEntityRenderer(ECBlockEntityTypes.FLYWHEEL.get(), EngineFlywheelRenderer::new);
 		event.registerBlockEntityRenderer(ECBlockEntityTypes.CARBURETOR.get(), CarburetorRenderer::new);
+		event.registerBlockEntityRenderer(ECBlockEntityTypes.RADIATOR.get(), RadiatorRenderer::new);
 	}
 
 	private static void clientSetup(FMLClientSetupEvent event) {

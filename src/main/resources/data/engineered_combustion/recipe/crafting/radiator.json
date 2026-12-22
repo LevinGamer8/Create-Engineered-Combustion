@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "C": {
+      "tag": "c:plates/copper"
+    },
+    "P": {
+      "item": "create:fluid_pipe"
+    },
+    "I": {
+      "tag": "c:plates/iron"
+    }
+  },
+  "pattern": [
+    "CCC",
+    "PPP",
+    "CIC"
+  ],
+  "result": {
+    "count": 1,
+    "id": "engineered_combustion:radiator"
+  }
+}

@@ -149,6 +149,13 @@ ADVANCEMENTS = [
         criteria=engine(event="generation_started"),
     ),
 
+    dict(
+        id="keep_a_cool_head", parent="mechanical_power", icon=me("radiator"), frame="task",
+        en=("Keep a Cool Head", "Give an engine something better than the breeze."),
+        de=("Kühlen Kopf bewahren", "Gib einem Motor etwas Besseres als Fahrtwind."),
+        criteria=has_item(me("radiator")),
+    ),
+
     # --- more cylinders -----------------------------------------------------
     dict(
         id="double_trouble", parent="mechanical_power", icon=me("crankshaft"), frame="task",
@@ -199,6 +206,14 @@ ADVANCEMENTS = [
         en=("Oil Is Optional, Right?", "Technically, it did keep running."),
         de=("Öl ist optional, oder?", "Technisch gesehen lief er noch."),
         criteria=engine(event="abuse_state", abuse_kind="dry"),
+    ),
+    dict(
+        id="boiling_over", parent="keep_a_cool_head", icon="minecraft:magma_cream",
+        frame="task", hidden=True,
+        en=("Boiling Over", "That smell is power leaving."),
+        de=("Kurz vorm Überkochen", "Was da so riecht, ist Leistung."),
+        # Running, and past its temperature limit for a good while.
+        criteria=engine(event="abuse_state", abuse_kind="overheated"),
     ),
     dict(
         id="mechanical_sympathy", parent="oil_is_optional", icon="minecraft:iron_nugget",

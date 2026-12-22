@@ -125,6 +125,8 @@ public class ECPartialModels {
 	 * model rather than a particle so its lifetime is exactly the simulation's and
 	 * its cost does not grow with engine speed.
 	 */
+	/** One model for all four directions: the renderer turns it with the block. */
+	public static final PartialModel RADIATOR_FAN = block("radiator_fan");
 	public static final PartialModel COMBUSTION_FLASH = block("combustion_flash");
 
 	/**

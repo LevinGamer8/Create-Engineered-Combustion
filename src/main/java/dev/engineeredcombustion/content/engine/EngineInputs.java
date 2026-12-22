@@ -45,9 +45,17 @@ package dev.engineeredcombustion.content.engine;
  *                           happens to be missing a part, and calling it broken
  *                           would tell the player the wrong thing. Without it no
  *                           cylinder can draw a charge, so none can burn one
+ * @param ambientCelsius     temperature of the air around the engine, or
+ *                           {@link #ON_THE_BENCH} for an engine with no climate:
+ *                           it is held at its operating temperature, which is what
+ *                           every test that is not about heat wants
  */
 public record EngineInputs(boolean structureValid, boolean ignitionEnabled, int cylinderCount, int sparkPlugMask,
-	float throttle, float loadFactor, float speedLimitRpm, EngineWearInputs wear, boolean camshaftInstalled) {
+	float throttle, float loadFactor, float speedLimitRpm, EngineWearInputs wear, boolean camshaftInstalled,
+	float ambientCelsius) {
+
+	/** No ambient temperature: the engine neither warms up nor overheats. */
+	public static final float ON_THE_BENCH = Float.NaN;
 
 	public EngineInputs {
 		cylinderCount = Math.min(Math.max(cylinderCount, 1), EngineTuning.MAX_CYLINDERS);
@@ -60,6 +68,13 @@ public record EngineInputs(boolean structureValid, boolean ignitionEnabled, int 
 		// only ever understate wear, never invent it.
 		if (wear == null)
 			wear = EngineWearInputs.PRISTINE;
+	}
+
+	/** An engine at its operating temperature, and staying there. */
+	public EngineInputs(boolean structureValid, boolean ignitionEnabled, int cylinderCount, int sparkPlugMask,
+		float throttle, float loadFactor, float speedLimitRpm, EngineWearInputs wear, boolean camshaftInstalled) {
+		this(structureValid, ignitionEnabled, cylinderCount, sparkPlugMask, throttle, loadFactor, speedLimitRpm,
+			wear, camshaftInstalled, ON_THE_BENCH);
 	}
 
 	/**

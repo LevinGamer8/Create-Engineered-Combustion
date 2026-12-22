@@ -460,6 +460,7 @@ TARGET_BLOCKS = {
     "dipstick": "oil_sump",
     "flywheel": "flywheel",
     "farFlywheel": "flywheel",
+    "radiator": "radiator",
 }
 
 # Accessors that name a POSITION rather than a block: where a Carburetor or an
@@ -599,6 +600,8 @@ def target_position(origin, accessor, index, sections):
         return (origin[0] + sections, origin[1], origin[2])
     if accessor == "farFlywheel":
         return (origin[0] - 1, origin[1], origin[2])
+    if accessor == "radiator":
+        return (origin[0] - 1, origin[1] + offsets["cylinder"][1], origin[2])
     if accessor == "ignition":
         return origin
     if accessor == "lastCrankshaft":
@@ -855,6 +858,7 @@ HIGHLIGHT_NOUNS = {
     "throttle": {"carburetor", "carburetorSeat", "throttle"},
     "gasoline": {"carburetor", "carburetorSeat", "floatBowl"},
     "air filter": {"carburetor", "carburetorSeat", "airFilter"},
+    "radiator": {"radiator"},
     "oil sump": {"oilSump", "oilSumpSeat", "dipstick"},
     "engine oil": {"oilSump", "oilSumpSeat", "dipstick"},
     "flywheel": {"flywheel", "farFlywheel"},

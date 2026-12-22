@@ -34,15 +34,21 @@ import dev.engineeredcombustion.content.engine.WearCondition;
 import dev.engineeredcombustion.content.engine.carburetor.CarburetorBlockEntity;
 import dev.engineeredcombustion.content.engine.control.ControlMode;
 import dev.engineeredcombustion.content.engine.control.EngineControlState;
+import dev.engineeredcombustion.content.engine.cooling.RadiatorBlockEntity;
 import dev.engineeredcombustion.content.engine.cylinder.CylinderBlockEntity;
 import dev.engineeredcombustion.content.engine.flywheel.EngineFlywheelBlockEntity;
 import dev.engineeredcombustion.content.engine.fourstroke.EngineSchema;
 import dev.engineeredcombustion.content.engine.fourstroke.FourStrokeCycle;
 import dev.engineeredcombustion.content.engine.fourstroke.FourStrokePhase;
 import dev.engineeredcombustion.content.engine.sump.OilSumpBlockEntity;
+import dev.engineeredcombustion.content.engine.thermal.CoolantSupply;
+import dev.engineeredcombustion.content.engine.thermal.ThermalMath;
+import dev.engineeredcombustion.content.engine.thermal.ThermalState;
+import dev.engineeredcombustion.content.engine.thermal.ThermalTuning;
 import dev.engineeredcombustion.foundation.ECLang;
 import dev.engineeredcombustion.foundation.EngineCasting;
 import dev.engineeredcombustion.foundation.EngineConditionText;
+import dev.engineeredcombustion.foundation.EngineThermalText;
 import dev.engineeredcombustion.network.EngineTickPayload;
 import dev.engineeredcombustion.registry.ECBlockEntityTypes;
 import dev.engineeredcombustion.registry.ECCriteriaTriggers;
@@ -219,6 +225,13 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	private static final String KEY_ARMED = "ArmedCylinders";
 	private static final String KEY_LAST_FIRED = "LastFiredCycle";
 	private static final String KEY_CAMSHAFT = "Camshaft";
+	/** Absent from a save older than Milestone 16, which means "as warm as the air". */
+	private static final String KEY_TEMPERATURE = "Temperature";
+	/** Game time of the save, so that an engine cools while its chunk is unloaded. */
+	private static final String KEY_SAVED_AT = "SavedAt";
+
+	/** How often the climate is looked up. Biomes do not move; engines hardly do. */
+	private static final int AMBIENT_INTERVAL = 200;
 
 	private final EngineState engine = new EngineState();
 
@@ -545,6 +558,39 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		}
 	};
 
+	/** Lets {@link EngineState} draw coolant without ever learning what a radiator is. */
+	private final CoolantSupply coolantSupply = new CoolantSupply() {
+
+		@Override
+		public boolean installed() {
+			return engineComponents().radiator() != null;
+		}
+
+		@Override
+		public float fill() {
+			RadiatorBlockEntity radiator = engineComponents().radiator();
+			return radiator == null ? 0.0F : radiator.getFill();
+		}
+
+		@Override
+		public void lose(int millibuckets) {
+			RadiatorBlockEntity radiator = engineComponents().radiator();
+			if (radiator != null)
+				radiator.loseCoolant(millibuckets);
+		}
+	};
+
+	/** Temperature of the air here, and how long that answer is still good for. */
+	private float ambientCelsius;
+	private int ambientCountdown;
+
+	/** Game time this engine was last saved at, or -1 once that has been dealt with. */
+	private long savedAt = -1L;
+
+	/** Last temperature the client was told outside of the tick packet, in steps. */
+	private int syncedTemperatureStep = Integer.MIN_VALUE;
+	private int lastTemperatureSignal = -1;
+
 	public CrankshaftBlockEntity(BlockPos pos, BlockState state) {
 		super(ECBlockEntityTypes.CRANKSHAFT.get(), pos, state);
 	}
@@ -724,8 +770,8 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 
 		EngineInputs inputs = new EngineInputs(tickComponents.isMechanicallyValid(), control.ignitionEnabled(),
 			tickComponents.cylinderCount(), sparkPlugMask, control.throttle(), readLoadFactor(), speedLimit(),
-			tickComponents.resolveWear(), camshaftInstalled);
-		boolean generatedSpeedChanged = engine.tickSimulation(inputs, fuelSupply, oilSupply, random);
+			tickComponents.resolveWear(), camshaftInstalled, ambientCelsius());
+		boolean generatedSpeedChanged = engine.tickSimulation(inputs, fuelSupply, oilSupply, coolantSupply, random);
 
 		// Step 6 of the tick: the physics is done, so the work it represents can be
 		// charged to the parts that did it. Deliberately after tickSimulation and
@@ -775,6 +821,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		}
 
 		playTransitionSounds(phaseBefore);
+		updateTemperatureSignal();
 		updateIgnitionIndicator();
 		dispatchEngineEvents(tickComponents, wornThisTick);
 
@@ -808,7 +855,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			// the server's curve. Compared against the quantised value it was last told
 			// rather than against the live one, so real wear - a millionth per
 			// revolution - puts nothing at all on the wire between condition steps.
-			|| bearingWearMoved()) {
+			|| bearingWearMoved() || temperatureMovedAtRest()) {
 			syncAndRearmResync();
 		} else if (engine.getMechanicalRpm() != 0.0F && --resyncCountdown <= 0) {
 			syncAndRearmResync();
@@ -840,6 +887,62 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	 * driven from elsewhere" and is synchronised for the client.</li>
 	 * </ul>
 	 */
+	/**
+	 * What the air around this engine is like, for the temperature model.
+	 *
+	 * <p>The first call after a load also settles the time the engine spent unloaded:
+	 * one that was standing has cooled by that much. One that was running has not -
+	 * it was not running either while nobody simulated it, and resumes as it was.
+	 */
+	private float ambientCelsius() {
+		if (level == null)
+			return EngineInputs.ON_THE_BENCH;
+		if (--ambientCountdown <= 0) {
+			ambientCountdown = AMBIENT_INTERVAL;
+			ambientCelsius = ThermalMath.ambientForBiome(level.getBiome(worldPosition)
+				.value()
+				.getBaseTemperature(),
+				level.dimensionType()
+					.ultraWarm());
+		}
+		if (savedAt >= 0L) {
+			if (engine.getPhase() == EnginePhase.STOPPED)
+				engine.getThermal()
+					.coolStanding(level.getGameTime() - savedAt, ambientCelsius, cylinderCount);
+			savedAt = -1L;
+		}
+		return ambientCelsius;
+	}
+
+	private int temperatureStep() {
+		return Math.round(engine.getThermal()
+			.getCelsius() / ThermalTuning.SYNC_QUANTUM_C);
+	}
+
+	/**
+	 * Whether a standing engine has cooled enough for the client to hear about it.
+	 *
+	 * <p>A turning one tells it with every tick packet anyway, so this costs nothing
+	 * while an engine runs and a couple of dozen updates over a whole cool-down.
+	 */
+	private boolean temperatureMovedAtRest() {
+		return engine.getMechanicalRpm() == 0.0F && temperatureStep() != syncedTemperatureStep;
+	}
+
+	/** Refreshes comparators on the Cylinders when the figure they show changes, and only then. */
+	private void updateTemperatureSignal() {
+		int signal = ThermalMath.comparator(engine.getThermal()
+			.getCelsius());
+		if (signal == lastTemperatureSignal || level == null || tickComponents == null)
+			return;
+		lastTemperatureSignal = signal;
+		for (EngineComponents.Cylinder cylinder : tickComponents.cylinders())
+			if (cylinder.blockEntity() != null)
+				level.updateNeighbourForOutputSignal(cylinder.cylinderPos(), cylinder.blockEntity()
+					.getBlockState()
+					.getBlock());
+	}
+
 	private void tickRotation() {
 		float shaftSpeed = getSpeed();
 		boolean shaftDriven = shaftSpeed != 0.0F || isOverStressed();
@@ -1201,6 +1304,12 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		// The behaviour owns this value, its persistence and its packet, so it is set
 		// through the behaviour. setValue also marks the successor changed and sends
 		// its data, which is what carries the new box to the client.
+		// The same iron, under a new name.
+		if (engine.getThermal()
+			.isKnown())
+			successor.engine.getThermal()
+				.setCelsius(engine.getThermal()
+					.getCelsius());
 		if (controlMode != null && successor.controlMode != null)
 			successor.controlMode.setValue(controlMode.getValue());
 
@@ -1823,7 +1932,8 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		// also the chunk a client must have in order to resolve the engine at all.
 		PacketDistributor.sendToPlayersTrackingChunk(serverLevel, new ChunkPos(worldPosition),
 			new EngineTickPayload(worldPosition, (byte) sparkMask, (byte) combustionMask,
-				engine.getCycleAngleDegrees(), (byte) engine.getArmedMask()));
+				engine.getCycleAngleDegrees(), (byte) engine.getArmedMask(), engine.getThermal()
+					.getCelsius()));
 	}
 
 	/**
@@ -2067,6 +2177,10 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		Player player = Minecraft.getInstance().player;
 		boolean teaching = player != null && GogglesItem.isWearingGoggles(player);
 		flowEffects.tick(level, engine, getAxis(), engine.getCylinderCount(), this::cylinderPosition, teaching);
+		// Resolved only while there is something to show for it.
+		if (engine.getThermal()
+			.isBoiling())
+			flowEffects.tickHeat(level, engine, engineComponents().radiator(), getAxis(), this::cylinderPosition);
 	}
 
 	// --- mechanical coupling ------------------------------------------------
@@ -2248,13 +2362,15 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		float load = engine.getLoadFactor();
 		LubricationState lubrication = engine.getLubrication();
 		boolean filtered = components.hasAirFilter();
+		float thermal = engine.getThermal()
+			.wearMultiplier();
 		// 1 in any normal game. See EngineTuning#WEAR_MULTIPLIER_PROPERTY - it exists
 		// so that a whole engine's service life fits inside a manual test.
 		float rate = EngineTuning.wearRateMultiplier() * revolutions;
 
-		float bearing = EngineWearMath.bearingWearPerRevolution(lubrication, rpm, load) * rate;
-		float motion = EngineWearMath.cylinderWearPerRevolution(lubrication, rpm, load, filtered) * rate;
-		float perCombustion = EngineWearMath.cylinderWearPerCombustion(lubrication, rpm, load, filtered)
+		float bearing = EngineWearMath.bearingWearPerRevolution(lubrication, rpm, load, thermal) * rate;
+		float motion = EngineWearMath.cylinderWearPerRevolution(lubrication, rpm, load, filtered, thermal) * rate;
+		float perCombustion = EngineWearMath.cylinderWearPerCombustion(lubrication, rpm, load, filtered, thermal)
 			* EngineTuning.wearRateMultiplier();
 
 		for (EngineComponents.Cylinder cylinder : components.cylinders()) {
@@ -2319,8 +2435,13 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			engine.getLubrication(), engine.getMechanicalRpm(), engine.getLoadFactor(), wornThisTick,
 			wear.mechanicalCondition(), worstCompressionCondition(wear, cylinders),
 			wear.overallCondition(cylinders));
-		if (events.isEmpty())
-			return;
+		EngineEventRecord overheated = eventTracker.overheating(engine.getPhase() == EnginePhase.RUNNING
+			&& engine.getThermal()
+				.getState() == ThermalState.OVERHEATING,
+			cylinders, Integer.bitCount(engine.getActiveCylinderMask()), wear.overallCondition(cylinders));
+		if (overheated != null)
+			interactions.fireNearby(serverLevel, worldPosition.getX() + 0.5D, worldPosition.getY() + 0.5D,
+				worldPosition.getZ() + 0.5D, overheated);
 
 		for (EngineEventRecord record : events)
 			switch (record.event()) {
@@ -2618,6 +2739,9 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		// crankcase comes back pristine - which is the only honest answer for a part
 		// that has never worn anything.
 		setBearingWear(tag.getFloat(KEY_BEARING_WEAR));
+		// Before restoreAfterLoad, which derives the engine's capacity from it.
+		engine.getThermal()
+			.setCelsius(tag.contains(KEY_TEMPERATURE) ? tag.getFloat(KEY_TEMPERATURE) : Float.NaN);
 
 		if (clientPacket) {
 			// The client is shown what the server decided, never a second opinion:
@@ -2678,6 +2802,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			if (legacySave)
 				// Its progress counts firing events that no longer happen at that rate.
 				engine.setStartAttempt(0, 0);
+			savedAt = tag.contains(KEY_SAVED_AT) ? tag.getLong(KEY_SAVED_AT) : -1L;
 			needsPostLoadReconcile = true;
 			postLoadWaitTicks = 0;
 		}
@@ -2778,7 +2903,13 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			// back able to light the very same opportunity a second time. The client
 			// never asks the question, so it is never sent one.
 			tag.putLongArray(KEY_LAST_FIRED, engine.copyOfLastFiredCycles());
+			if (level != null)
+				tag.putLong(KEY_SAVED_AT, savedAt >= 0L ? savedAt : level.getGameTime());
 		}
+		if (engine.getThermal()
+			.isKnown())
+			tag.putFloat(KEY_TEMPERATURE, engine.getThermal()
+				.getCelsius());
 		tag.putBoolean(KEY_GENERATING, engine.isActivelyGenerating());
 		tag.putBoolean(KEY_IGNITION, engine.isIgnitionEnabled());
 		tag.putBoolean(KEY_STRUCTURE_VALID, engine.isStructureValid());
@@ -2873,6 +3004,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		// so an update sent for some other reason still counts and the next quantum
 		// crossing is not sent twice.
 		syncedEngineBearingWear = quantisedEngineBearingWear();
+		syncedTemperatureStep = temperatureStep();
 		sync();
 		// A freewheeling engine is the one state whose rotation the client integrates
 		// for itself, so it is the one state worth confirming often: about eight
@@ -2979,6 +3111,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		addConditionLine(tooltip, components);
 		addFuelLines(tooltip, components.carburetor());
 		addLubricationLines(tooltip, components.oilSump());
+		addThermalLines(tooltip, state, components);
 		addWearRiskLines(tooltip, state, components);
 
 		if (phase == EnginePhase.STARTING)
@@ -3059,6 +3192,38 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	 * model actually bites.</li>
 	 * </ul>
 	 */
+	private void addThermalLines(List<Component> tooltip, EngineState state, EngineComponents components) {
+		EngineThermalText.temperatureLine(state.getThermal())
+			.forGoggles(tooltip, 1);
+		RadiatorBlockEntity radiator = components.radiator();
+		if (radiator == null) {
+			ECLang.translate("gui.cooling", ECLang.translate("gui.cooling.air")
+				.style(ChatFormatting.WHITE)
+				.component())
+				.style(ChatFormatting.GRAY)
+				.forGoggles(tooltip, 1);
+			// Said only to somebody who has the problem it solves.
+			if (state.getThermal()
+				.getState() == ThermalState.OVERHEATING)
+				ECLang.translate("gui.cooling.hint")
+					.style(ChatFormatting.DARK_GRAY)
+					.forGoggles(tooltip, 1);
+			return;
+		}
+		int coolant = radiator.getCoolantAmount();
+		ECLang.translate("gui.cooling", (coolant <= 0 ? ECLang.translate("gui.cooling.no_coolant")
+			.style(ChatFormatting.RED)
+			: ECLang.translate("gui.cooling.water", ECLang.number(coolant)
+				.component(),
+				ECLang.number(radiator.getCapacity())
+					.style(ChatFormatting.DARK_GRAY)
+					.component())
+				.style(radiator.getFill() < ThermalTuning.COOLANT_FULL_EFFECT_FILL ? ChatFormatting.GOLD
+					: ChatFormatting.AQUA)).component())
+			.style(ChatFormatting.GRAY)
+			.forGoggles(tooltip, 1);
+	}
+
 	private void addWearRiskLines(List<Component> tooltip, EngineState state, EngineComponents components) {
 		if (state.isAtRest())
 			return;
@@ -3071,6 +3236,12 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 			addWearRisk(tooltip, "low_oil", ChatFormatting.GOLD);
 
 		// Only once the part it mounts on exists - see the class note above.
+		ThermalState thermal = state.getThermal()
+			.getState();
+		if (thermal == ThermalState.OVERHEATING)
+			addWearRisk(tooltip, "overheating", ChatFormatting.RED);
+		else if (thermal == ThermalState.COLD && state.getPhase() == EnginePhase.RUNNING)
+			addWearRisk(tooltip, "cold", ChatFormatting.AQUA);
 		if (components.hasCarburetor() && !components.hasAirFilter())
 			addWearRisk(tooltip, "no_air_filter", ChatFormatting.GOLD);
 

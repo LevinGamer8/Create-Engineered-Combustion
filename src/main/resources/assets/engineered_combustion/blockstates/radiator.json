@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=west": {
+      "model": "engineered_combustion:block/radiator"
+    },
+    "facing=north": {
+      "model": "engineered_combustion:block/radiator",
+      "y": 90
+    },
+    "facing=east": {
+      "model": "engineered_combustion:block/radiator",
+      "y": 180
+    },
+    "facing=south": {
+      "model": "engineered_combustion:block/radiator",
+      "y": 270
+    }
+  }
+}

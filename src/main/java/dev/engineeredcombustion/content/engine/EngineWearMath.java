@@ -1,5 +1,7 @@
 package dev.engineeredcombustion.content.engine;
 
+import dev.engineeredcombustion.content.engine.thermal.ThermalMath;
+
 /**
  * Every equation that turns operating conditions into wear, and wear back into
  * mechanical consequences.
@@ -227,7 +229,13 @@ public final class EngineWearMath {
 	 */
 	public static float bearingWearPerRevolution(LubricationState lubrication, float mechanicalRpm,
 		float loadFactor) {
-		return EngineTuning.BASE_BEARING_WEAR_PER_REVOLUTION * lubricationWearMultiplier(lubrication)
+		return bearingWearPerRevolution(lubrication, mechanicalRpm, loadFactor, 1.0F);
+	}
+
+	/** The same, at a temperature that costs {@code thermalMultiplier} - see {@link ThermalMath#wearMultiplier}. */
+	public static float bearingWearPerRevolution(LubricationState lubrication, float mechanicalRpm,
+		float loadFactor, float thermalMultiplier) {
+		return EngineTuning.BASE_BEARING_WEAR_PER_REVOLUTION * ThermalMath.combineWear(lubricationWearMultiplier(lubrication), thermalMultiplier)
 			* rpmWearFactor(mechanicalRpm) * bearingLoadWearFactor(loadFactor);
 	}
 
@@ -241,7 +249,13 @@ public final class EngineWearMath {
 	 */
 	public static float cylinderWearPerRevolution(LubricationState lubrication, float mechanicalRpm, float loadFactor,
 		boolean airFilterInstalled) {
-		return EngineTuning.BASE_CYLINDER_WEAR_PER_REVOLUTION * lubricationWearMultiplier(lubrication)
+		return cylinderWearPerRevolution(lubrication, mechanicalRpm, loadFactor, airFilterInstalled, 1.0F);
+	}
+
+	/** The same, at a temperature that costs {@code thermalMultiplier} - see {@link ThermalMath#wearMultiplier}. */
+	public static float cylinderWearPerRevolution(LubricationState lubrication, float mechanicalRpm, float loadFactor,
+		boolean airFilterInstalled, float thermalMultiplier) {
+		return EngineTuning.BASE_CYLINDER_WEAR_PER_REVOLUTION * ThermalMath.combineWear(lubricationWearMultiplier(lubrication), thermalMultiplier)
 			* filtrationWearMultiplier(airFilterInstalled) * rpmWearFactor(mechanicalRpm)
 			* cylinderLoadWearFactor(loadFactor);
 	}
@@ -258,7 +272,13 @@ public final class EngineWearMath {
 	 */
 	public static float cylinderWearPerCombustion(LubricationState lubrication, float mechanicalRpm, float loadFactor,
 		boolean airFilterInstalled) {
-		return EngineTuning.CYLINDER_WEAR_PER_COMBUSTION * lubricationWearMultiplier(lubrication)
+		return cylinderWearPerCombustion(lubrication, mechanicalRpm, loadFactor, airFilterInstalled, 1.0F);
+	}
+
+	/** The same, at a temperature that costs {@code thermalMultiplier} - see {@link ThermalMath#wearMultiplier}. */
+	public static float cylinderWearPerCombustion(LubricationState lubrication, float mechanicalRpm, float loadFactor,
+		boolean airFilterInstalled, float thermalMultiplier) {
+		return EngineTuning.CYLINDER_WEAR_PER_COMBUSTION * ThermalMath.combineWear(lubricationWearMultiplier(lubrication), thermalMultiplier)
 			* filtrationWearMultiplier(airFilterInstalled) * rpmWearFactor(mechanicalRpm)
 			* cylinderLoadWearFactor(loadFactor);
 	}

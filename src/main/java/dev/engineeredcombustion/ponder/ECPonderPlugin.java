@@ -60,6 +60,7 @@ public class ECPonderPlugin implements PonderPlugin {
 			.add(key(ECBlocks.FLYWHEEL.get()))
 			.add(key(ECBlocks.CARBURETOR.get()))
 			.add(key(ECBlocks.OIL_SUMP.get()))
+			.add(key(ECBlocks.RADIATOR.get()))
 			.add(key(ECItems.PISTON_ASSEMBLY.get()))
 			.add(key(ECItems.SPARK_PLUG.get()))
 			.add(key(ECItems.AIR_FILTER.get()))
@@ -108,6 +109,9 @@ public class ECPonderPlugin implements PonderPlugin {
 		helper.forComponents(key(ECItems.PISTON_ASSEMBLY.get()), key(ECBlocks.CRANKSHAFT.get()),
 			key(ECItems.AIR_FILTER.get()), key(ECItems.ENGINE_OIL_BUCKET.get()))
 			.addStoryBoard("engine_maintenance", EngineMaintenanceScenes::engineMaintenance, ENGINES);
+
+		helper.forComponents(key(ECBlocks.RADIATOR.get()), key(ECBlocks.CYLINDER.get()))
+			.addStoryBoard("temperature_and_cooling", EngineCoolingScenes::temperatureAndCooling, ENGINES);
 
 		helper.forComponents(key(ECBlocks.CRANKSHAFT.get()), key(ECBlocks.FLYWHEEL.get()),
 			key(ECItems.SPARK_PLUG.get()))

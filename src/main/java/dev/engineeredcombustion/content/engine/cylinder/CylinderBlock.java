@@ -11,6 +11,7 @@ import dev.engineeredcombustion.foundation.ECLang;
 import dev.engineeredcombustion.foundation.EngineAxis;
 import dev.engineeredcombustion.foundation.EngineCasting;
 import dev.engineeredcombustion.content.engine.WearCondition;
+import dev.engineeredcombustion.content.engine.thermal.ThermalMath;
 import dev.engineeredcombustion.registry.ECDataComponents;
 import dev.engineeredcombustion.registry.ECItems;
 import net.minecraft.ChatFormatting;
@@ -340,6 +341,23 @@ public class CylinderBlock extends Block implements EntityBlock, EngineCasting, 
 			popResource(level, pos, recovered);
 		level.playSound(null, pos, state.getSoundType()
 			.getBreakSound(), SoundSource.BLOCKS, 0.8F, 0.9F);
+	}
+
+	@Override
+	protected boolean hasAnalogOutputSignal(BlockState state) {
+		return true;
+	}
+
+	/** The engine's temperature: 0 freezing, about 9 at its best, 12 where overheating starts, 15 critical. */
+	@Override
+	protected int getAnalogOutputSignal(BlockState state, Level level, BlockPos pos) {
+		BlockPos crankshaftPos = EngineComponents.crankshaftPosFromCylinder(pos);
+		if (!level.isLoaded(crankshaftPos)
+			|| !(level.getBlockEntity(crankshaftPos) instanceof CrankshaftBlockEntity crankshaft))
+			return 0;
+		return ThermalMath.comparator(crankshaft.getEngineState()
+			.getThermal()
+			.getCelsius());
 	}
 
 	/**

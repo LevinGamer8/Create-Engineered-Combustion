@@ -360,7 +360,7 @@ def section(theta, index, count, carburetor, sump, spark_plug=True, axis="x"):
 
 
 def assemble(theta, sections=1, with_carb=True, flywheel=True, spark_plug=True,
-             sump=True, axis="x"):
+             sump=True, axis="x", radiator=False):
     """A whole inline-N, laid out exactly as EngineComponents says one is.
 
     One crankshaft, one Carburetor, one Oil Sump and one Flywheel however many
@@ -374,6 +374,11 @@ def assemble(theta, sections=1, with_carb=True, flywheel=True, spark_plug=True,
                      sump=sump and index == 0, spark_plug=spark_plug, axis=axis)
     if flywheel:
         q += Placer(axis).partial("flywheel_wheel", sections, 0, angle=math.radians(theta))
+    if radiator:
+        # Only along x: the Z layout turns the same model by blockstate.
+        q += quads_of("block/radiator.json", mk_xform((-16, 16, 0)))
+        q += quads_of("block/radiator_fan.json",
+                      mk_xform((-16, 16, 0), (8, 8, 8), math.radians(2 * theta)))
     return q
 
 
@@ -405,6 +410,12 @@ if __name__ == "__main__":
                    (span / 2.0, 20, 8), 6.4,
                    os.path.join(out, f"r{sections}_{name}.png"))
             print("rendered", f"r{sections}_{name}")
+    # With the optional radiator: its face, and the fan side.
+    for sections, name, yaw in ((1, "front", 55), (1, "fan", -35), (4, "front", 50)):
+        render(assemble(20, sections, radiator=True), 340 + 108 * sections, 520, math.radians(yaw),
+               math.radians(18), (sections * 8 - 8, 20, 8), 7.0,
+               os.path.join(out, f"r{sections}_radiator_{name}.png"))
+        print("rendered", f"r{sections}_radiator_{name}")
     # And the inline-1 through a revolution, which is the animation check.
     for theta in (0, 90, 180, 270):
         render(assemble(theta, 1), 340, 420, math.radians(38), math.radians(20),

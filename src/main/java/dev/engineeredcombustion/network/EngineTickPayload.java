@@ -80,7 +80,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  *                         running the simulation
  */
 public record EngineTickPayload(BlockPos controllerPos, byte sparkMask, byte combustionMask,
-	float cycleAngleDegrees, byte armedMask) implements CustomPacketPayload {
+	float cycleAngleDegrees, byte armedMask, float celsius) implements CustomPacketPayload {
 
 	public static final Type<EngineTickPayload> TYPE =
 		new Type<>(EngineeredCombustion.asResource("engine_tick"));
@@ -98,6 +98,7 @@ public record EngineTickPayload(BlockPos controllerPos, byte sparkMask, byte com
 			ByteBufCodecs.BYTE, EngineTickPayload::combustionMask,
 			ByteBufCodecs.FLOAT, EngineTickPayload::cycleAngleDegrees,
 			ByteBufCodecs.BYTE, EngineTickPayload::armedMask,
+			ByteBufCodecs.FLOAT, EngineTickPayload::celsius,
 			EngineTickPayload::new);
 
 	/** Whether any cylinder did anything this tick. A phase anchor alone is not an event. */

@@ -78,6 +78,8 @@ public class EngineeredCombustion {
 			(blockEntity, side) -> blockEntity.getFluidHandler());
 		event.registerBlockEntity(Capabilities.FluidHandler.BLOCK, ECBlockEntityTypes.OIL_SUMP.get(),
 			(blockEntity, side) -> blockEntity.getFluidHandler());
+		event.registerBlockEntity(Capabilities.FluidHandler.BLOCK, ECBlockEntityTypes.RADIATOR.get(),
+			(blockEntity, side) -> blockEntity.getFluidHandler());
 	}
 
 	public static ResourceLocation asResource(String path) {

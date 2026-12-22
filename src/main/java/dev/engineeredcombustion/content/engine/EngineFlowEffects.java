@@ -2,11 +2,17 @@ package dev.engineeredcombustion.content.engine;
 
 import java.util.function.IntFunction;
 
+import javax.annotation.Nullable;
+
 import org.joml.Vector3f;
 
+import dev.engineeredcombustion.content.engine.cooling.RadiatorBlock;
+import dev.engineeredcombustion.content.engine.cooling.RadiatorBlockEntity;
 import dev.engineeredcombustion.content.engine.fourstroke.FourStrokePhase;
 import dev.engineeredcombustion.content.engine.fourstroke.ValveTiming;
+import dev.engineeredcombustion.content.engine.thermal.ThermalState;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Direction.Axis;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleOptions;
@@ -91,6 +97,10 @@ public final class EngineFlowEffects {
 	private static final double INTAKE_PORT_X = 6.5D;
 	private static final double INTAKE_PORT_Y = 15.7D;
 	private static final double INTAKE_PORT_Z = 0.4D;
+
+	/** The radiator's filler cap: how far off the block's centre towards its face, and how high. */
+	private static final double CAP_OFFSET = 3.5D / 16.0D;
+	private static final double CAP_Y = 17.2D / 16.0D;
 
 	/** Each cylinder's teaching trace is drawn on one tick in this many. */
 	private static final int TEACHING_STRIDE_TICKS = 3;
@@ -187,6 +197,33 @@ public final class EngineFlowEffects {
 
 	private static double jitter(RandomSource random) {
 		return (random.nextDouble() - 0.5D) * 0.6D;
+	}
+
+	/**
+	 * An engine that is too hot, and looks it: steam off the radiator's cap while
+	 * there is coolant to boil, and smoke off the heads once there is not.
+	 */
+	public void tickHeat(Level level, EngineState engine, @Nullable RadiatorBlockEntity radiator, Axis axis,
+		IntFunction<BlockPos> cylinderPos) {
+		RandomSource random = level.random;
+		if (radiator != null && radiator.getCoolantAmount() > 0) {
+			if (random.nextInt(3) != 0)
+				return;
+			BlockPos pos = radiator.getBlockPos();
+			// The filler cap sits over the core, which is off-centre towards the front.
+			Direction facing = radiator.getBlockState()
+				.getValue(RadiatorBlock.FACING);
+			level.addParticle(ParticleTypes.CLOUD, pos.getX() + 0.5D + facing.getStepX() * CAP_OFFSET, pos.getY() + CAP_Y,
+				pos.getZ() + 0.5D + facing.getStepZ() * CAP_OFFSET, jitter(random) * 0.03D, 0.06D,
+				jitter(random) * 0.03D);
+			return;
+		}
+		if (engine.getThermal()
+			.getState() != ThermalState.OVERHEATING || random.nextInt(8) != 0)
+			return;
+		BlockPos cylinder = cylinderPos.apply(random.nextInt(engine.getCylinderCount()));
+		emit(level, cylinder, axis, ParticleTypes.SMOKE, 8.0D + jitter(random) * 4.0D, 18.0D,
+			8.0D + jitter(random) * 4.0D, 0.0D, 0.02D, 0.0D);
 	}
 
 	/**

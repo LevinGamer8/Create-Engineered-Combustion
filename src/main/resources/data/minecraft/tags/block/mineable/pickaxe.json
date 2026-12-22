@@ -6,6 +6,7 @@
     "engineered_combustion:flywheel",
     "engineered_combustion:carburetor",
     "engineered_combustion:oil_sump",
+    "engineered_combustion:radiator",
     "engineered_combustion:oil_shale"
   ]
 }

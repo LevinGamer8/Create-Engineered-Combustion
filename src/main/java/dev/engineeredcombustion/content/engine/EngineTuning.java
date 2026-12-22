@@ -1530,6 +1530,11 @@ public final class EngineTuning {
 		return frictionTorqueAt(rpm, lubrication) * (COAST_FRICTION_MULTIPLIER - 1.0F) + PUMPING_DRAG_TORQUE;
 	}
 
+	/** Comparator output of a tank: 0 only when empty, 15 only when full. */
+	public static int comparatorLevel(int amount, int capacity) {
+		return amount <= 0 || capacity <= 0 ? 0 : 1 + (int) (Math.min(amount, capacity) * 14L / capacity);
+	}
+
 	/**
 	 * Speed the engine is being asked to hold, for a throttle in {@code [0, 1]}.
 	 *

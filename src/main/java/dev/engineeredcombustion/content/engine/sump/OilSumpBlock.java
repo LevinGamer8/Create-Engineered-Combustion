@@ -5,6 +5,7 @@ import org.jetbrains.annotations.Nullable;
 import com.simibubi.create.content.equipment.wrench.IWrenchable;
 
 import dev.engineeredcombustion.content.engine.EngineComponents;
+import dev.engineeredcombustion.content.engine.EngineTuning;
 import dev.engineeredcombustion.content.engine.crankshaft.CrankshaftBlock;
 import dev.engineeredcombustion.content.engine.crankshaft.CrankshaftBlockEntity;
 import dev.engineeredcombustion.foundation.EngineAxis;
@@ -145,6 +146,19 @@ public class OilSumpBlock extends Block implements EntityBlock, EngineCasting, I
 	 * {@link EngineComponents} so this and the engine's own lookup can never
 	 * disagree about which crankshaft owns this sump.
 	 */
+	@Override
+	protected boolean hasAnalogOutputSignal(BlockState state) {
+		return true;
+	}
+
+	/** How much oil is left: 0 empty, 15 full. */
+	@Override
+	protected int getAnalogOutputSignal(BlockState state, Level level, BlockPos pos) {
+		return level.getBlockEntity(pos) instanceof OilSumpBlockEntity sump
+			? EngineTuning.comparatorLevel(sump.getOilAmount(), sump.getCapacity())
+			: 0;
+	}
+
 	private static void notifyCrankshaft(Level level, BlockPos sumpPos) {
 		if (level.isClientSide)
 			return;
