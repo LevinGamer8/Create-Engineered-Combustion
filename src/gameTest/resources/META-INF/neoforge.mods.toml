@@ -1,0 +1,16 @@
+# The in-game tests. A mod of their own so that nothing of them can end up in the jar.
+modLoader = "javafml"
+loaderVersion = "[4,)"
+license = "All Rights Reserved"
+
+[[mods]]
+modId = "engineered_combustion_gametest"
+version = "0"
+displayName = "Create: Engineered Combustion - Game Tests"
+
+[[dependencies."engineered_combustion_gametest"]]
+modId = "engineered_combustion"
+type = "required"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "BOTH"

@@ -26,8 +26,23 @@ tasks.withType(JavaCompile).configureEach {
     options.release = 21
 }
 
+// Compiled against the mod and everything it is compiled against, and in no jar.
+sourceSets {
+    gameTest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+configurations {
+    gameTestImplementation.extendsFrom implementation
+    gameTestCompileOnly.extendsFrom compileOnly
+    gameTestRuntimeOnly.extendsFrom runtimeOnly
+}
+
 neoForge {
     version = neo_version
+    addModdingDependenciesTo(sourceSets.gameTest)
 
     parchment {
         minecraftVersion = parchment_minecraft_version
@@ -37,6 +52,10 @@ neoForge {
     mods {
         "${mod_id}" {
             sourceSet(sourceSets.main)
+        }
+        // The in-game tests are a mod of their own, loaded by one run only.
+        "${mod_id}_gametest" {
+            sourceSet(sourceSets.gameTest)
         }
     }
 
@@ -49,16 +68,28 @@ neoForge {
 
         client {
             client()
+            loadedMods = [mods."${mod_id}"]
         }
 
         server {
             server()
+            loadedMods = [mods."${mod_id}"]
             gameDirectory = project.file("run/server")
             programArgument("--nogui")
         }
 
+        // Every in-game test on a real server, headless. Exits non-zero if one fails.
+        gameTestServer {
+            type = "gameTestServer"
+            gameDirectory = project.file("run/gametest")
+            sourceSet = sourceSets.gameTest
+            loadedMods = [mods."${mod_id}", mods."${mod_id}_gametest"]
+            systemProperty("neoforge.enabledGameTestNamespaces", "${mod_id}_gametest")
+        }
+
         data {
             data()
+            loadedMods = [mods."${mod_id}"]
             programArguments.addAll(
                 "--mod", mod_id as String,
                 "--all",
@@ -66,6 +97,17 @@ neoForge {
                 "--existing", file("src/main/resources/").getAbsolutePath()
             )
         }
+    }
+}
+
+// A server that crashes while loading still exits with 0, so the exit code alone would
+// call "never ran a single test" a success. The log has to say that they passed.
+tasks.named("runGameTestServer") {
+    var log = project.file("run/gametest/logs/latest.log")
+    doFirst { log.delete() }
+    doLast {
+        if (!log.exists() || !log.text.contains("required tests passed"))
+            throw new GradleException("The game tests did not pass; see ${log}")
     }
 }
 

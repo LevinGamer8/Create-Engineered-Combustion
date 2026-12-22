@@ -135,6 +135,12 @@ jobs:
       - name: Build and check
         run: ./gradlew --no-daemon build check
 
+      # The engine as blocks on a real, headless server: starting in every layout,
+      # load, reloading, dismantling, cooling. Also the one thing that notices when
+      # the mod does not load on a dedicated server at all.
+      - name: In-game tests
+        run: ./gradlew --no-daemon runGameTestServer
+
       - name: Upload the mod JAR
         uses: actions/upload-artifact@v7
         with:

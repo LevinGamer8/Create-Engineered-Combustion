@@ -110,8 +110,8 @@ public final class ThermalMath {
 		return Math.min(38.0F, Math.max(-10.0F, 4.0F + 20.0F * biomeTemperature));
 	}
 
-	/** Comparator output for a temperature: 0 stone cold, 15 at critical. */
+	/** Comparator output for a temperature: 0 freezing, 12 exactly where overheating starts, 15 at critical. */
 	public static int comparator(float celsius) {
-		return Math.min(15, Math.max(0, (int) (celsius / ThermalTuning.CRITICAL_C * 15.0F)));
+		return Math.min(15, Math.max(0, Math.round(celsius / ThermalTuning.CRITICAL_C * 15.0F)));
 	}
 }
