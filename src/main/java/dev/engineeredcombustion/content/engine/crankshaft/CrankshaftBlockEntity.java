@@ -4,7 +4,6 @@ import java.util.List;
 
 import org.jetbrains.annotations.Nullable;
 
-import com.simibubi.create.content.equipment.goggles.GogglesItem;
 import com.simibubi.create.content.kinetics.base.IRotate.StressImpact;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
@@ -13,6 +12,7 @@ import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollOp
 import com.simibubi.create.infrastructure.config.AllConfigs;
 
 import dev.engineeredcombustion.advancement.EngineInteractionMemory;
+import dev.engineeredcombustion.client.ClientViewer;
 import dev.engineeredcombustion.client.sound.EngineSoundManager;
 import dev.engineeredcombustion.content.engine.CombustionAudio;
 import dev.engineeredcombustion.content.engine.EngineAssemblyStatus;
@@ -57,7 +57,6 @@ import dev.engineeredcombustion.registry.ECItems;
 import dev.engineeredcombustion.registry.ECSounds;
 import net.createmod.catnip.lang.LangBuilder;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -2175,8 +2174,7 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	private void tickFlowEffects() {
 		if (level == null)
 			return;
-		Player player = Minecraft.getInstance().player;
-		boolean teaching = player != null && GogglesItem.isWearingGoggles(player);
+		boolean teaching = ClientViewer.wearsGoggles();
 		flowEffects.tick(level, engine, getAxis(), engine.getCylinderCount(), this::cylinderPosition, teaching);
 		// Resolved only while there is something to show for it.
 		if (engine.getThermal()
@@ -3827,15 +3825,12 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	 * renderer also removes the separator it had already inserted when this returns
 	 * false, so declining costs nothing.
 	 *
-	 * <p>Reaching for the client player here follows Create's own precedent -
-	 * {@code KineticBlockEntity#addToTooltip} uses client-only types too. This is
-	 * only ever invoked from the overlay renderer, which is client-side by
-	 * definition.
+	 * <p>Only ever invoked from the overlay renderer. The client player is asked for
+	 * through {@link ClientViewer} all the same, or a server could not load this class.
 	 */
 	@Override
 	public boolean addToTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
-		Player player = Minecraft.getInstance().player;
-		if (player == null || GogglesItem.isWearingGoggles(player))
+		if (ClientViewer.wearsGoggles())
 			return false;
 
 		EngineState state = getEngineState();
