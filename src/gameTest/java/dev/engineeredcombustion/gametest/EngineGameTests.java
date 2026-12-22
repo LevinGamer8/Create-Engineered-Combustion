@@ -8,10 +8,13 @@ import java.util.TreeMap;
 import java.util.function.Consumer;
 
 import com.simibubi.create.AllBlocks;
+import com.simibubi.create.foundation.blockEntity.behaviour.BlockEntityBehaviour;
+import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour;
 
 import dev.engineeredcombustion.content.engine.EngineEventTracker;
 import dev.engineeredcombustion.content.engine.EnginePhase;
 import dev.engineeredcombustion.content.engine.EngineTuning;
+import dev.engineeredcombustion.content.engine.control.ControlMode;
 import dev.engineeredcombustion.content.engine.cooling.RadiatorBlock;
 import dev.engineeredcombustion.content.engine.crankshaft.CrankshaftBlock;
 import dev.engineeredcombustion.content.engine.crankshaft.CrankshaftBlockEntity;
@@ -437,6 +440,72 @@ public class EngineGameTests {
 			helper.assertBlockProperty(comparator, net.minecraft.world.level.block.ComparatorBlock.POWERED, true);
 			helper.succeed();
 		});
+	}
+
+	/** Redstone in charge of the throttle: it reaches the engine and the lever, and lets go again. */
+	@GameTest(template = ARENA)
+	public static void redstoneDrivesTheThrottle(GameTestHelper helper) {
+		Rig rig = new Rig(helper, Axis.X, 2).build();
+		rig.crankshaft()
+			.installControlModule();
+		ScrollValueBehaviour mode = BlockEntityBehaviour.get(rig.crankshaft(), ScrollValueBehaviour.TYPE);
+		helper.assertTrue(mode != null, "no control mode to set");
+		BlockPos power = rig.section(0)
+			.south();
+		// Set in the very tick the second crankcase was placed: joining an engine must
+		// not reset what is configured on it.
+		mode.setValue(ControlMode.THROTTLE.ordinal());
+		helper.setBlock(power, Blocks.REDSTONE_BLOCK);
+		rig.after(5, () -> {
+			rig.check(rig.engine()
+				.getThrottle() == 1.0F, "a full signal is not full throttle");
+			rig.check(rig.carburetor()
+				.getEffectiveThrottle() == 1.0F && rig.carburetor()
+					.getThrottle() == 0.0F, "the lever does not follow the signal");
+			helper.setBlock(power, Blocks.AIR);
+		});
+		rig.after(10, () -> {
+			rig.check(rig.carburetor()
+				.getEffectiveThrottle() == 0.0F, "the lever stayed where the signal left it");
+			helper.succeed();
+		});
+	}
+
+	/** Lengthening an engine at either end keeps the switch, the module and its mode. */
+	@GameTest(template = ARENA)
+	public static void aLongerEngineKeepsItsSettings(GameTestHelper helper) {
+		Rig rig = new Rig(helper, Axis.X, 1).build();
+		rig.crankshaft()
+			.installControlModule();
+		rig.after(3, () -> {
+			BlockEntityBehaviour.get(rig.crankshaft(), ScrollValueBehaviour.TYPE)
+				.setValue(ControlMode.THROTTLE.ordinal());
+			rig.crankshaft()
+				.setManualIgnition(false);
+			// Where the flywheel was, so at the far end.
+			helper.setBlock(rig.section(1), rig.crankshaft()
+				.getBlockState());
+		});
+		rig.after(6, () -> {
+			assertSettings(rig, 0);
+			helper.setBlock(rig.section(-1), rig.crankshaft()
+				.getBlockState());
+		});
+		rig.after(9, () -> {
+			assertSettings(rig, -1);
+			helper.succeed();
+		});
+	}
+
+	private static void assertSettings(Rig rig, int controller) {
+		CrankshaftBlockEntity crankshaft =
+			rig.blockEntity(rig.section(controller), CrankshaftBlockEntity.class);
+		rig.check(crankshaft.isEngineController() && crankshaft.hasControlModule(),
+			"the module is not on the section that runs the engine");
+		rig.check(crankshaft.getControlMode() == ControlMode.THROTTLE,
+			"the control mode was reset to " + crankshaft.getControlMode());
+		rig.check(!crankshaft.resolveControlState()
+			.ignitionEnabled(), "the ignition was switched back on");
 	}
 
 	// --- events ----------------------------------------------------------------------

@@ -459,6 +459,15 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	private boolean assemblySuspended;
 
 	/**
+	 * Whether this section has ever stood as a controller, and so holds settings a
+	 * player could have made. A crankcase just placed against an engine has not: its
+	 * switch and its mode are factory defaults, and handing those over would reset the
+	 * engine it was added to. Not saved - a loaded controller finds its place, and sets
+	 * this, before anything around it can change.
+	 */
+	private boolean hasBeenController;
+
+	/**
 	 * Which cylinders have a Spark Plug, as a bitmask. Controller-only state, kept
 	 * here purely so it can be synchronised: the client's overlays and its
 	 * per-cylinder spark effects need it, and the Cylinder block entities that own
@@ -1128,21 +1137,24 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		}
 
 		boolean nowOversized = placement.oversized();
-		if (placement.index() == cylinderIndex && placement.count() == cylinderCount && nowOversized == oversized)
+		if (placement.index() == cylinderIndex && placement.count() == cylinderCount && nowOversized == oversized) {
+			hasBeenController |= cylinderIndex == 0;
 			return;
+		}
 
 		// A demotion from controller to follower is the one shape change that can
 		// silently take the player's controls away with it: they live on the block
 		// entity that runs the engine, and that is about to be a different block. Hand
 		// them over BEFORE this section stops being a controller, while it still is
 		// the one that owns them.
-		if (cylinderIndex == 0 && placement.index() > 0 && placement.isComplete())
+		if (hasBeenController && cylinderIndex == 0 && placement.index() > 0 && placement.isComplete())
 			migrateControllerConfigurationTo(placement.controllerPos());
 
 		boolean wasRunning = engine.getPhase() != EnginePhase.STOPPED || engine.getPublishedRpm() != 0.0F;
 		cylinderIndex = placement.index();
 		cylinderCount = placement.count();
 		oversized = nowOversized;
+		hasBeenController = cylinderIndex == 0;
 		engine.setLayout(cylinderCount, sparkPlugMask);
 
 		// The engine this block entity was simulating no longer exists in the shape
@@ -1295,21 +1307,23 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		// Both engine-wide parts move by the same rule, through the same method, so
 		// there is one place a one-per-engine component can be got wrong rather than
 		// two that have to agree.
+		// The mode belongs to the module: one the successor already had keeps its own.
+		boolean modeMoves = !successor.controlModuleInstalled;
 		successor.controlModuleInstalled =
 			handOverOneOf(controlModuleInstalled, successor.controlModuleInstalled,
 				ECItems.REDSTONE_CONTROL_MODULE.get(), newControllerPos);
 		successor.camshaftInstalled = handOverOneOf(camshaftInstalled, successor.camshaftInstalled,
 			ECItems.CAMSHAFT.get(), newControllerPos);
-		// The behaviour owns this value, its persistence and its packet, so it is set
-		// through the behaviour. setValue also marks the successor changed and sends
-		// its data, which is what carries the new box to the client.
 		// The same iron, under a new name.
 		if (engine.getThermal()
 			.isKnown())
 			successor.engine.getThermal()
 				.setCelsius(engine.getThermal()
 					.getCelsius());
-		if (controlMode != null && successor.controlMode != null)
+		// The behaviour owns this value, its persistence and its packet, so it is set
+		// through the behaviour. setValue also marks the successor changed and sends
+		// its data, which is what carries the new box to the client.
+		if (modeMoves && controlMode != null && successor.controlMode != null)
 			successor.controlMode.setValue(controlMode.getValue());
 
 		// One of each, one owner. Clearing them here is what makes the transfers moves
