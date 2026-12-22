@@ -1,0 +1,8 @@
+{
+  "parent": "engineered_combustion:block/piston_head",
+  "textures": {
+    "particle": "engineered_combustion:block/piston_worn",
+    "side": "engineered_combustion:block/piston_worn",
+    "crown": "engineered_combustion:block/piston_crown_worn"
+  }
+}

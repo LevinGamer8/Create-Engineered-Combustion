@@ -541,6 +541,38 @@ def model(textures, specs, parent="minecraft:block/block", display=None):
     return out
 
 
+# Wear stages of the moving parts, in the order client/WearLook.java declares
+# them after CLEAN. Each staged model is a child of the clean one that swaps
+# textures only, so wear can never change a part's shape - and the item models
+# pick between them with the `engineered_combustion:wear` property, whose value
+# is the WearLook ordinal.
+WEAR_STAGES = ("used", "worn", "critical")
+
+
+def wear_variant(parent, textures):
+    return {"parent": NS + parent,
+            "textures": {k: NS + "block/" + v for k, v in textures.items()}}
+
+
+def wear_overrides(item):
+    return [{"predicate": {NS + "wear": float(i + 1)},
+             "model": NS + f"item/{item}_{stage}"}
+            for i, stage in enumerate(WEAR_STAGES)]
+
+
+def fluid_bucket(fluid):
+    """Vanilla's own bucket with the fluid masked into it.
+
+    NeoForge's fluid_container model draws minecraft:item/bucket and fills the
+    mouth with the fluid's still sprite, so these buckets are vanilla buckets -
+    including under any resource pack that repaints vanilla's - and only the
+    contents tell them apart.
+    """
+    return {"parent": "neoforge:item/bucket",
+            "loader": "neoforge:fluid_container",
+            "fluid": NS + fluid}
+
+
 # Parts that deliberately do not fill their block look lost in an inventory
 # slot at the standard 0.625, so their icons are scaled up.
 #
@@ -2379,6 +2411,19 @@ def main():
     write("block/air_filter_x.json", model(FILTER_TEX, air_filter))
     write("block/air_filter_z.json",
           model(FILTER_TEX, [rotate_y90(x) for x in air_filter]))
+    for stage in WEAR_STAGES:
+        crank_worn = {"particle": f"crank_journal_{stage}",
+                      "steel": f"crank_journal_{stage}", "web": f"crank_web_{stage}"}
+        rod_worn = {"particle": f"conrod_{stage}", "rod": f"conrod_{stage}"}
+        for axis in ("x", "z"):
+            write(f"block/crank_assembly_{axis}_{stage}.json",
+                  wear_variant(f"block/crank_assembly_{axis}", crank_worn))
+            write(f"block/connecting_rod_{axis}_{stage}.json",
+                  wear_variant(f"block/connecting_rod_{axis}", rod_worn))
+        write(f"block/piston_head_{stage}.json",
+              wear_variant("block/piston_head",
+                           {"particle": f"piston_{stage}", "side": f"piston_{stage}",
+                            "crown": f"piston_crown_{stage}"}))
     write("block/flywheel_wheel_x.json", model(FLY_TEX, fly))
     write("block/flywheel_wheel_z.json",
           model(FLY_TEX, [transpose(x) for x in fly]))
@@ -2396,9 +2441,15 @@ def main():
     # Without its length of oil pan: the pan is what the section contributes to
     # the engine's ONE pan, and hung under the icon it would push the crankcase
     # out of the top of the slot.
-    write("item/crankshaft.json",
-          model({**CASE_TEX, **CRANK_TEX, "particle": "crankshaft"},
-                [x for x in case if x["to"][1] > 0.0] + crank))
+    crankshaft_item = model({**CASE_TEX, **CRANK_TEX, "particle": "crankshaft"},
+                            [x for x in case if x["to"][1] > 0.0] + crank)
+    crankshaft_item["overrides"] = wear_overrides("crankshaft")
+    write("item/crankshaft.json", crankshaft_item)
+    # Only the crank webs age on the icon: the case's bolts share the journal
+    # sprite, and a bearing that ran hot does not blue the bolts outside it.
+    for stage in WEAR_STAGES:
+        write(f"item/crankshaft_{stage}.json",
+              wear_variant("item/crankshaft", {"web": f"crank_web_{stage}"}))
     # The wheel faces along the crank axis, and the Z variant is the one that
     # turns its face towards the camera in the standard block-item pose.
     write("item/flywheel.json", model(FLY_TEX, [transpose(x) for x in fly]))
@@ -2461,21 +2512,28 @@ def main():
     # Assembly and a bare piston would be the same picture. From nearer the side
     # the rod and its little end are visible under the skirt, which is the
     # difference the name is about.
-    write("item/piston_assembly.json",
-          model({**PISTON_TEX, **ROD_TEX, "particle": "piston"},
-                [shift(x, 0, 2.0, 0) for x in piston] + item_rod,
-                display=gui_scale(0.9, (15, 215, 0))))
+    piston_item = model({**PISTON_TEX, **ROD_TEX, "particle": "piston"},
+                        [shift(x, 0, 2.0, 0) for x in piston] + item_rod,
+                        display=gui_scale(0.9, (15, 215, 0)))
+    piston_item["overrides"] = wear_overrides("piston_assembly")
+    write("item/piston_assembly.json", piston_item)
+    for stage in WEAR_STAGES:
+        write(f"item/piston_assembly_{stage}.json",
+              wear_variant("item/piston_assembly",
+                           {"particle": f"piston_{stage}", "side": f"piston_{stage}",
+                            "crown": f"piston_crown_{stage}", "rod": f"conrod_{stage}"}))
 
     write("item/oil_shale.json", {"parent": NS + "block/oil_shale"})
 
     # --- flat icons ---------------------------------------------------------
     # Everything that is a part or a material rather than a machine. See
-    # sprite_item; the two buckets are here too, so that nothing under
-    # models/ is hand-maintained any more.
+    # sprite_item. The buckets are here too, so that nothing under models/ is
+    # hand-maintained any more.
     for name in ("spark_plug", "crushed_oil_shale", "petroleum_residue",
-                 "incomplete_piston_assembly", "incomplete_carburetor",
-                 "gasoline_bucket", "engine_oil_bucket", "crude_oil_bucket"):
+                 "incomplete_piston_assembly", "incomplete_carburetor"):
         write(f"item/{name}.json", sprite_item(name))
+    for fluid in ("gasoline", "engine_oil", "crude_oil"):
+        write(f"item/{fluid}_bucket.json", fluid_bucket(fluid))
 
 
 if __name__ == "__main__":

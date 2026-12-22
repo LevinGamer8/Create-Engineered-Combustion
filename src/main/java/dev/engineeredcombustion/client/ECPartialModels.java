@@ -22,16 +22,20 @@ import dev.engineeredcombustion.EngineeredCombustion;
  */
 public class ECPartialModels {
 
-	/** The moving piston inside a cylinder. */
-	public static final PartialModel PISTON = block("piston_head");
+	/**
+	 * The moving piston inside a cylinder, one model per {@link WearLook}. The
+	 * stages share the clean model's geometry through their parent and differ
+	 * only in texture, so a worn piston can never be a different shape.
+	 */
+	public static final PartialModel[] PISTON = staged("piston_head");
 
 	/**
 	 * The connecting rod, drawn by the cylinder because the rod is part of the
 	 * Piston Assembly. Authored hanging straight down from the wrist pin at the
 	 * middle of the block, which is exactly the point the renderer pivots about.
 	 */
-	public static final PartialModel CONNECTING_ROD_X = block("connecting_rod_x");
-	public static final PartialModel CONNECTING_ROD_Z = block("connecting_rod_z");
+	public static final PartialModel[] CONNECTING_ROD_X = staged("connecting_rod_x");
+	public static final PartialModel[] CONNECTING_ROD_Z = staged("connecting_rod_z");
 
 	/**
 	 * The Spark Plug, drawn only when one is installed in the cylinder head.
@@ -54,8 +58,8 @@ public class ECPartialModels {
 	 * Main journals, crank webs, counterweights and the offset crank pin.
 	 * Authored at crank angle 0 - pin at bottom dead centre.
 	 */
-	public static final PartialModel CRANK_ASSEMBLY_X = block("crank_assembly_x");
-	public static final PartialModel CRANK_ASSEMBLY_Z = block("crank_assembly_z");
+	public static final PartialModel[] CRANK_ASSEMBLY_X = staged("crank_assembly_x");
+	public static final PartialModel[] CRANK_ASSEMBLY_Z = staged("crank_assembly_z");
 
 	/**
 	 * The camshaft, turning at half crank speed in its cradle on the intake flank.
@@ -144,6 +148,15 @@ public class ECPartialModels {
 	 */
 	public static final PartialModel AIR_FILTER_X = block("air_filter_x");
 	public static final PartialModel AIR_FILTER_Z = block("air_filter_z");
+
+	/** One partial per {@link WearLook}, indexed by its ordinal. */
+	private static PartialModel[] staged(String path) {
+		WearLook[] looks = WearLook.values();
+		PartialModel[] models = new PartialModel[looks.length];
+		for (WearLook look : looks)
+			models[look.ordinal()] = block(path + look.suffix());
+		return models;
+	}
 
 	private static PartialModel block(String path) {
 		return PartialModel.of(EngineeredCombustion.asResource("block/" + path));

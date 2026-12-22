@@ -1,0 +1,7 @@
+{
+  "parent": "engineered_combustion:block/connecting_rod_x",
+  "textures": {
+    "particle": "engineered_combustion:block/conrod_critical",
+    "rod": "engineered_combustion:block/conrod_critical"
+  }
+}

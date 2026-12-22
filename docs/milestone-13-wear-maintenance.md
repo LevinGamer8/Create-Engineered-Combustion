@@ -874,8 +874,9 @@ very low"*, which stays true whatever any of the above later adds.
   unfiltered. 13.1 fixed the *reporting* of this (§ 9) without changing the
   simulation: the engine still wears as unfiltered, the overlay just no longer
   tells the player to fit a filter they cannot fit.
-- **Wear is not yet visible on any model.** Diagnosis is entirely through the
-  goggles and Ponder.
+- **Wear is visible on the moving parts only.** The piston, rod and crank age
+  through four texture stages (see [assets](assets.md#wear-you-can-see)); the
+  static castings do not, and diagnosis still goes through the goggles.
 - **`LOW` oil is hard to sustain deliberately**, because a sump drains through
   `LOW` into `DRY`. Its 18× multiplier is therefore mostly experienced as a brief
   transition rather than as a state a player sits in, which makes it the least
