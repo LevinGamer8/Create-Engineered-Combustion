@@ -1,6 +1,7 @@
 import java.util.Arrays;
 import java.util.List;
 
+import dev.engineeredcombustion.content.engine.CylinderFiringMonitor;
 import dev.engineeredcombustion.content.engine.EnginePhase;
 import dev.engineeredcombustion.content.engine.EngineInputs;
 import dev.engineeredcombustion.content.engine.EngineState;
@@ -68,6 +69,11 @@ public class RecordedEngineAudioTests {
 		final java.util.Random random;
 		final int cylinders;
 
+		/** What the client hears of it: the same combustion events, nothing else. */
+		final CylinderFiringMonitor monitor = new CylinderFiringMonitor();
+
+		/** Cylinders with a Spark Plug in them; the others cannot fire. */
+		int plugs = -1;
 		boolean ignition = true;
 		boolean camshaft = true;
 		float throttle;
@@ -87,20 +93,33 @@ public class RecordedEngineAudioTests {
 			boolean drivenByOthers = networkSpeed != 0.0F
 				&& Math.abs(state.getPublishedRpm()) < Math.abs(networkSpeed);
 			state.tickRotation(networkSpeed, networkSpeed != 0.0F, drivenByOthers);
-			state.tickSimulation(new EngineInputs(true, ignition, cylinders, (1 << cylinders) - 1, throttle, 0.0F,
+			int[] before = state.copyOfCombustionEventIds();
+			state.tickSimulation(new EngineInputs(true, ignition, cylinders, plugs & (1 << cylinders) - 1, throttle, 0.0F,
 				EngineTuning.MAX_RPM, EngineWearInputs.PRISTINE, camshaft), tank, OIL, random);
+			monitor.tick(state.getMechanicalRpm(), cylinders);
+			for (int cylinder = 0; cylinder < cylinders; cylinder++)
+				if (cylinder >= before.length || state.getCombustionEventId(cylinder) != before[cylinder])
+					monitor.onCombustion(cylinder);
 			networkSpeed = Math.abs(state.getPublishedRpm()) > Math.abs(externalRpm) ? state.getPublishedRpm()
 				: externalRpm;
 			if (listening) {
 				// Everything the client reads, every tick.
-				if (RecordedEngineAudio.isActive(state))
+				if (isRecorded())
 					recordedTicks++;
-				RecordedEngineAudio.syntheticVoiceAudible(state);
+				RecordedEngineAudio.syntheticVoiceAudible(state, monitor.isSteady());
 				for (int band = 0; band < RecordedEngineAudio.R4_BANDS.size(); band++) {
-					RecordedEngineAudio.r4Volume(state, band);
+					RecordedEngineAudio.r4Volume(state, monitor.isSteady(), band);
 					RecordedEngineAudio.r4Pitch(state, band);
 				}
 			}
+		}
+
+		boolean isRecorded() {
+			return RecordedEngineAudio.isActive(state, monitor.isSteady());
+		}
+
+		boolean isSynthetic() {
+			return RecordedEngineAudio.syntheticVoiceAudible(state, monitor.isSteady());
 		}
 
 		void setExternal(float rpm) {
@@ -114,7 +133,7 @@ public class RecordedEngineAudioTests {
 			boolean any = false;
 			for (int i = 0; i < ticks; i++) {
 				tick();
-				any |= RecordedEngineAudio.isActive(state);
+				any |= isRecorded();
 			}
 			return any;
 		}
@@ -156,6 +175,7 @@ public class RecordedEngineAudioTests {
 		notWhileCrankingOrStarting();
 		notWhileCoasting();
 		notWhenMotoredWithoutCombustion();
+		neverOverAMisfire();
 		suppressionIsAudioOnly();
 		rpmMapping();
 		crossfade();
@@ -172,14 +192,15 @@ public class RecordedEngineAudioTests {
 		StringBuilder active = new StringBuilder();
 		for (int cylinders = 1; cylinders <= EngineTuning.MAX_CYLINDERS; cylinders++)
 			for (EnginePhase phase : EnginePhase.values())
-				for (boolean generating : new boolean[] { false, true }) {
-					boolean is = RecordedEngineAudio.isActive(cylinders, phase, generating);
-					boolean expected = cylinders == 4 && phase == EnginePhase.RUNNING && generating;
-					exact &= is == expected;
-					if (is)
-						active.append("R").append(cylinders).append(' ').append(phase).append(" generating");
-				}
-		check("only R4 + RUNNING + actively generating selects it", exact, "active for: " + active);
+				for (boolean generating : new boolean[] { false, true })
+					for (boolean steady : new boolean[] { false, true }) {
+						boolean is = RecordedEngineAudio.isActive(cylinders, phase, generating, steady);
+						boolean expected = cylinders == 4 && phase == EnginePhase.RUNNING && generating && steady;
+						exact &= is == expected;
+						if (is)
+							active.append("R").append(cylinders).append(' ').append(phase).append(" generating, steady");
+					}
+		check("only R4 + RUNNING + generating + all firing selects it", exact, "active for: " + active);
 	}
 
 	/** TEST A2-A5 - R1 to R3 never select the recording; a running R4 does. */
@@ -193,7 +214,7 @@ public class RecordedEngineAudioTests {
 			engine.throttle = 1.0F;
 			ever |= engine.everActive(1200);
 			check("R" + cylinders + " never selects the recorded layers", running && !ever
-				&& RecordedEngineAudio.syntheticVoiceAudible(engine.state),
+				&& RecordedEngineAudio.syntheticVoiceAudible(engine.state, engine.monitor.isSteady()),
 				String.format("running %s, %.0f RPM at full throttle, recorded %d ticks", running,
 					engine.state.getMechanicalRpm(), engine.recordedTicks));
 		}
@@ -203,24 +224,24 @@ public class RecordedEngineAudioTests {
 		int active = 0;
 		for (int i = 0; i < 1200; i++) {
 			r4.tick();
-			if (RecordedEngineAudio.isActive(r4.state))
+			if (r4.isRecorded())
 				active++;
 		}
 		check("R4 RUNNING selects the recorded layers, continuously", running && active == 1200,
 			String.format("%s, active %d / 1200 ticks at %.1f RPM", r4.state.getPhase(), active,
 				r4.state.getMechanicalRpm()));
-		float idle = RecordedEngineAudio.r4Volume(r4.state, 0);
-		float mid = RecordedEngineAudio.r4Volume(r4.state, 1);
+		float idle = RecordedEngineAudio.r4Volume(r4.state, r4.monitor.isSteady(), 0);
+		float mid = RecordedEngineAudio.r4Volume(r4.state, r4.monitor.isSteady(), 1);
 		check("  and at idle the 1000 RPM band carries it", idle > 0.9F * RecordedEngineAudio.VOLUME
 			&& mid < 0.2F * RecordedEngineAudio.VOLUME, String.format("idle %.3f, 1500 %.3f", idle, mid));
-		check("  and the synthetic voice is silenced", !RecordedEngineAudio.syntheticVoiceAudible(r4.state), "");
+		check("  and the synthetic voice is silenced", !RecordedEngineAudio.syntheticVoiceAudible(r4.state, r4.monitor.isSteady()), "");
 
 		r4.throttle = 1.0F;
 		for (int i = 0; i < 1200; i++)
 			r4.tick();
-		idle = RecordedEngineAudio.r4Volume(r4.state, 0);
-		mid = RecordedEngineAudio.r4Volume(r4.state, 1);
-		check("  and at full throttle the 1500 RPM band carries it", RecordedEngineAudio.isActive(r4.state)
+		idle = RecordedEngineAudio.r4Volume(r4.state, r4.monitor.isSteady(), 0);
+		mid = RecordedEngineAudio.r4Volume(r4.state, r4.monitor.isSteady(), 1);
+		check("  and at full throttle the 1500 RPM band carries it", r4.isRecorded()
 			&& mid > 0.9F * RecordedEngineAudio.VOLUME && idle < 0.2F * RecordedEngineAudio.VOLUME,
 			String.format("%.1f RPM, idle %.3f, 1500 %.3f", r4.state.getMechanicalRpm(), idle, mid));
 	}
@@ -238,7 +259,7 @@ public class RecordedEngineAudioTests {
 		for (int i = 0; i < 600; i++) {
 			dead.tick();
 			sawCranking |= dead.state.getPhase() == EnginePhase.CRANKING;
-			ever |= RecordedEngineAudio.isActive(dead.state);
+			ever |= dead.isRecorded();
 		}
 		check("R4 CRANKING (ignition off) never selects it", sawCranking && !ever,
 			String.format("%s at %.1f RPM", dead.state.getPhase(), dead.state.getMechanicalRpm()));
@@ -254,7 +275,7 @@ public class RecordedEngineAudioTests {
 			engine.tick();
 			EnginePhase phase = engine.state.getPhase();
 			sawStarting |= phase == EnginePhase.STARTING;
-			boolean active = RecordedEngineAudio.isActive(engine.state);
+			boolean active = engine.isRecorded();
 			if (active && phase != EnginePhase.RUNNING)
 				early = true;
 			if (phase == EnginePhase.RUNNING && firstRunning < 0)
@@ -270,7 +291,7 @@ public class RecordedEngineAudioTests {
 	static void notWhileCoasting() {
 		System.out.println("\nPART 4 - coasting keeps the mechanical voice\n");
 		Engine engine = started(4, 1.0F);
-		boolean wasActive = RecordedEngineAudio.isActive(engine.state);
+		boolean wasActive = engine.isRecorded();
 		engine.ignition = false;
 		boolean sawCoasting = false;
 		boolean everWhileCoasting = false;
@@ -278,7 +299,7 @@ public class RecordedEngineAudioTests {
 			engine.tick();
 			if (engine.state.getPhase() == EnginePhase.COASTING) {
 				sawCoasting = true;
-				everWhileCoasting |= RecordedEngineAudio.isActive(engine.state);
+				everWhileCoasting |= engine.isRecorded();
 			}
 		}
 		check("R4 COASTING never selects it", wasActive && sawCoasting && !everWhileCoasting,
@@ -308,7 +329,7 @@ public class RecordedEngineAudioTests {
 
 		// Running, then the tank runs dry while the network keeps the shaft turning.
 		Engine starved = started(4, 0.0F);
-		boolean wasActive = RecordedEngineAudio.isActive(starved.state);
+		boolean wasActive = starved.isRecorded();
 		starved.tank.mb = 0;
 		starved.setExternal(128.0F);
 		for (int i = 0; i < 100; i++)
@@ -316,6 +337,47 @@ public class RecordedEngineAudioTests {
 		boolean after = starved.everActive(600);
 		check("R4 that runs dry while motored drops the recording", wasActive && !after,
 			String.format("%s at %.1f RPM", starved.state.getPhase(), starved.state.getMechanicalRpm()));
+	}
+
+	/** The recording is of a healthy engine, and must never stand in for a sick one. */
+	static void neverOverAMisfire() {
+		System.out.println("\nPART 5b - a missing beat takes the recording away\n");
+
+		Engine lame = started(4, 0.5F);
+		boolean healthy = lame.isRecorded();
+		lame.plugs = 0b1011;
+		int until = 0;
+		while (lame.isRecorded() && until < 400) {
+			lame.tick();
+			until++;
+		}
+		float cycleTicks = 720.0F / (Math.abs(lame.state.getMechanicalRpm()) * 0.3F);
+		check("pulling one plug hands back to the pulses", healthy && !lame.isRecorded()
+			&& until <= cycleTicks * 1.5F, String.format("after %d ticks, %.2f cycles", until, until / cycleTicks));
+		boolean flapped = lame.everActive(1200);
+		check("  and it stays away, though the engine runs on three", !flapped
+			&& lame.state.getPhase() == EnginePhase.RUNNING && lame.state.isActivelyGenerating(),
+			String.format("%s, %d of 4 firing", lame.state.getPhase(), lame.monitor.firingCount(4)));
+
+		lame.plugs = -1;
+		int back = 0;
+		while (!lame.isRecorded() && back < 1200) {
+			lame.tick();
+			back++;
+		}
+		cycleTicks = 720.0F / (Math.abs(lame.state.getMechanicalRpm()) * 0.3F);
+		check("  and it comes back only after three clean cycles", lame.isRecorded() && back >= cycleTicks * 2.9F,
+			String.format("%.1f cycles", back / cycleTicks));
+
+		Engine neverWhole = new Engine(4, 4000000, 77);
+		neverWhole.plugs = 0b0111;
+		neverWhole.throttle = 0.5F;
+		neverWhole.setExternal(48.0F);
+		boolean ever = neverWhole.everActive(400);
+		neverWhole.setExternal(0.0F);
+		ever |= neverWhole.everActive(800);
+		check("an R4 started on three cylinders never gets it", !ever, String.format("%s at %.0f RPM",
+			neverWhole.state.getPhase(), neverWhole.state.getMechanicalRpm()));
 	}
 
 	/** TEST A9-A10 - suppression is audio only: the simulation cannot tell it is being listened to. */
@@ -351,16 +413,16 @@ public class RecordedEngineAudioTests {
 		boolean everyCylinderFired = true;
 		for (int c = 0; c < 4; c++)
 			everyCylinderFired &= after[c] != before[c];
-		check("a recorded R4 still fires every cylinder and burns fuel", RecordedEngineAudio.isActive(r4.state)
+		check("a recorded R4 still fires every cylinder and burns fuel", r4.isRecorded()
 			&& everyCylinderFired && r4.tank.drawn > drawnBefore,
 			String.format("events %s -> %s, %d mB burned", Arrays.toString(before), Arrays.toString(after),
 				r4.tank.drawn - drawnBefore));
 
 		boolean onlyR4 = true;
 		for (int cylinders = 1; cylinders <= 3; cylinders++)
-			onlyR4 &= RecordedEngineAudio.syntheticVoiceAudible(started(cylinders, 0.0F).state);
+			onlyR4 &= started(cylinders, 0.0F).isSynthetic();
 		check("ENGINE_FIRE is suppressed for a running R4 only", onlyR4
-			&& !RecordedEngineAudio.syntheticVoiceAudible(r4.state), "R1-R3 keep their pulses");
+			&& !RecordedEngineAudio.syntheticVoiceAudible(r4.state, r4.monitor.isSteady()), "R1-R3 keep their pulses");
 	}
 
 	/** TEST A11 - the prototype map, endpoints, monotonicity, clamps. */
@@ -434,7 +496,7 @@ public class RecordedEngineAudioTests {
 		float prevIdle = -1.0F;
 		float prevMid = -1.0F;
 		Engine r4 = started(4, 0.0F);
-		boolean active = RecordedEngineAudio.isActive(r4.state);
+		boolean active = r4.isRecorded();
 		for (float rpm = EngineTuning.IDLE_RPM - 8.0F; rpm <= EngineTuning.FULL_THROTTLE_RPM + 8.0F; rpm += 0.1F) {
 			float s = RecordedEngineAudio.sampleRpm(rpm);
 			float idle = RecordedEngineAudio.VOLUME * RecordedEngineAudio.bandWeight(bands, 0, s);

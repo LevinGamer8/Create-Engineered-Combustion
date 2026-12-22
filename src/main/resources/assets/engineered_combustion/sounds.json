@@ -34,6 +34,15 @@
       }
     ]
   },
+  "engine_load": {
+    "subtitle": "subtitles.engineered_combustion.engine_load",
+    "sounds": [
+      {
+        "name": "engineered_combustion:engine_load",
+        "stream": false
+      }
+    ]
+  },
   "engine_spark": {
     "subtitle": "subtitles.engineered_combustion.engine_spark",
     "sounds": [

@@ -1,5 +1,6 @@
 package dev.engineeredcombustion.content.engine;
 
+import dev.engineeredcombustion.config.ECClientConfig;
 import dev.engineeredcombustion.registry.ECSounds;
 import net.minecraft.core.BlockPos;
 import net.minecraft.sounds.SoundSource;
@@ -45,7 +46,7 @@ import net.minecraft.world.level.Level;
  *
  * <h2>Recorded inline-4 (experimental)</h2>
  * While {@link RecordedEngineAudio#isActive} holds - an inline-4, genuinely
- * running - the pulse is not played, because the engine's recorded loop already
+ * running on all four - the pulse is not played, because the engine's recorded loop already
  * contains every firing. The rate is still measured from every event.
  *
  * <h2>Why this is not in the client package</h2>
@@ -87,6 +88,9 @@ public final class CombustionAudio {
 
 	private float eventRateHz;
 
+	/** Which cylinders are really firing, from the same events. */
+	private final CylinderFiringMonitor firing = new CylinderFiringMonitor();
+
 	/** Events skipped since the last pulse actually played. Only used above the threshold. */
 	private int eventsSinceLastPulse;
 
@@ -99,7 +103,8 @@ public final class CombustionAudio {
 	 * fast engine, gently for a slow one. When combustion stops altogether the rate
 	 * slides to zero, which is exactly what the blend logic needs to hear.
 	 */
-	public void tick(long gameTime) {
+	public void tick(long gameTime, EngineState engine) {
+		firing.tick(engine.getMechanicalRpm(), engine.getCylinderCount());
 		if (lastEventTick == Long.MIN_VALUE || eventRateHz <= 0.0F)
 			return;
 		long silence = gameTime - lastEventTick;
@@ -115,8 +120,12 @@ public final class CombustionAudio {
 	 * scheduler wants heard individually, plays it.
 	 *
 	 * @param cylinderPos the Cylinder block, i.e. where the combustion chamber is
+	 * @param cylinder    which one that is
+	 * @param pistonWear  how worn it is: a leaking bore is heard as one
 	 */
-	public void onCombustion(Level level, BlockPos cylinderPos, EngineState engine) {
+	public void onCombustion(Level level, BlockPos cylinderPos, EngineState engine, int cylinder,
+		float pistonWear) {
+		firing.onCombustion(cylinder);
 		long now = level.getGameTime();
 		if (lastEventTick != Long.MIN_VALUE) {
 			float instant = 20.0F / Math.max(1L, now - lastEventTick);
@@ -128,8 +137,18 @@ public final class CombustionAudio {
 		// events. A running inline-4 is voiced by its recording, which already
 		// contains every firing; a synthetic bang on top would double each one. The
 		// event itself, and everything else it drives, is untouched.
-		if (wantsIndividualPulse() && RecordedEngineAudio.syntheticVoiceAudible(engine))
-			playPulse(level, cylinderPos, engine);
+		if (wantsIndividualPulse() && RecordedEngineAudio.syntheticVoiceAudible(engine, mayUseRecording()))
+			playPulse(level, cylinderPos, engine, cylinder, EngineWearMath.compressionEfficiency(pistonWear));
+	}
+
+	/** Whether the player wants the recordings, and this engine is well enough to be given one. */
+	public boolean mayUseRecording() {
+		return ECClientConfig.recordedInlineFour() && firing.isSteady();
+	}
+
+	/** Cylinders that burned a charge within the last cycle. */
+	public int getFiringCount(EngineState engine) {
+		return firing.firingCount(engine.getCylinderCount());
 	}
 
 	/** Events per second, as measured from the events themselves. */
@@ -179,7 +198,7 @@ public final class CombustionAudio {
 	 * momentum behind it - which is what makes a start read as
 	 * "rrrr, PUT, rrrr, PUT, PUT-BRUM".
 	 */
-	private void playPulse(Level level, BlockPos cylinderPos, EngineState engine) {
+	private void playPulse(Level level, BlockPos cylinderPos, EngineState engine, int cylinder, float compression) {
 		RandomSource random = level.getRandom();
 		boolean running = engine.getPhase() == EnginePhase.RUNNING;
 		// Pulses give way as the continuous layer takes over, so the two never
@@ -192,9 +211,12 @@ public final class CombustionAudio {
 		float sparse = EngineTuning.combustionSparseGain(eventRateHz);
 		float volume = (running ? EngineTuning.SOUND_COMBUSTION_VOLUME
 			: EngineTuning.SOUND_COMBUSTION_STARTING_VOLUME)
-			* jitter(random, EngineTuning.SOUND_COMBUSTION_VOLUME_JITTER) * blend * sparse;
+			* jitter(random, EngineTuning.SOUND_COMBUSTION_VOLUME_JITTER * EngineVoice.pulseUnevenness(compression))
+			* EngineVoice.pulseGain(engine.getCylinderCount(), engine.getThrottle(), engine.getLoadFactor(), compression)
+			* blend * sparse;
 		float pitch = EngineTuning.combustionPulsePitch(engine.getMechanicalRpm())
-			* jitter(random, EngineTuning.SOUND_COMBUSTION_PITCH_JITTER)
+			* jitter(random, EngineTuning.SOUND_COMBUSTION_PITCH_JITTER * EngineVoice.pulseUnevenness(compression))
+			* EngineVoice.pulsePitch(engine.getCylinderCount(), cylinder, engine.getLoadFactor(), compression)
 			* (running ? 1.0F : STARTING_PITCH_FACTOR);
 
 		if (volume <= 0.0F)

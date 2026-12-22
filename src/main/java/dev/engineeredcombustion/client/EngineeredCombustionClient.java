@@ -2,6 +2,7 @@ package dev.engineeredcombustion.client;
 
 import dev.engineeredcombustion.EngineeredCombustion;
 import dev.engineeredcombustion.ponder.ECPonderPlugin;
+import dev.engineeredcombustion.config.ECClientConfig;
 import dev.engineeredcombustion.registry.ECBlockEntityTypes;
 import dev.engineeredcombustion.registry.ECDataComponents;
 import dev.engineeredcombustion.registry.ECItems;
@@ -18,8 +19,12 @@ import net.minecraft.server.packs.repository.PackSource;
 import net.minecraft.world.item.Item;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
+import net.neoforged.neoforge.client.gui.ConfigurationScreen;
+import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RegisterColorHandlersEvent;
 import net.neoforged.neoforge.client.model.DynamicFluidContainerModel;
@@ -44,7 +49,10 @@ public class EngineeredCombustionClient {
 	 */
 	private static final String[] REALISTIC_PACKS = { "realistic_64", "realistic_128", "realistic_256" };
 
-	public EngineeredCombustionClient(IEventBus modEventBus) {
+	public EngineeredCombustionClient(IEventBus modEventBus, ModContainer modContainer) {
+		modContainer.registerConfig(ModConfig.Type.CLIENT, ECClientConfig.SPEC);
+		modContainer.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
+
 		// Partial models have to be created before Minecraft loads models, so this
 		// happens as early as possible - during mod construction, like Create does.
 		ECPartialModels.init();

@@ -364,5 +364,9 @@
   "engineered_combustion.ponder.the_four_stroke_cycle.text_3": "3. Power. The Spark Plug lights it, and the Crankshaft is pushed round.",
   "engineered_combustion.ponder.the_four_stroke_cycle.text_4": "4. Exhaust. The other valve opens and the burnt gas leaves by the exhaust.",
   "engineered_combustion.ponder.the_four_stroke_cycle.text_5": "Only one stroke pushes. The Flywheel carries the engine through the rest.",
-  "engineered_combustion.ponder.the_four_stroke_cycle.text_6": "That is why a single thumps, and why more cylinders run smoother."
+  "engineered_combustion.ponder.the_four_stroke_cycle.text_6": "That is why a single thumps, and why more cylinders run smoother.",
+  "subtitles.engineered_combustion.engine_load": "Engine labours",
+  "engineered_combustion.configuration.title": "Engineered Combustion",
+  "engineered_combustion.configuration.recordedInlineFour": "Recorded Inline-4 Sound (experimental)",
+  "engineered_combustion.configuration.recordedInlineFour.tooltip": "Voices a healthy running inline-4 with recordings of a real engine. Misfiring engines always keep the normal sound."
 }

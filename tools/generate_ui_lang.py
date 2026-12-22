@@ -118,7 +118,10 @@ TOOLTIPS = {
 
 # Names of blocks added since this table existed; the older ones are in the
 # language files directly.
-NAMES = {"block": {"radiator": ("Radiator", "Kühler")}}
+NAMES = {
+    "block": {"radiator": ("Radiator", "Kühler")},
+    "subtitles": {"engine_load": ("Engine labours", "Motor arbeitet schwer")},
+}
 
 # ===========================================================================
 # CONTEXTUAL FEEDBACK - the action bar, never the chat
@@ -165,6 +168,16 @@ MESSAGES = {
     "gui.radiator.placement_hint": (
         "Place it against an end Cylinder, opposite the Flywheel.",
         "Setze ihn an einen Endzylinder, gegenüber dem Schwungrad."),
+
+    # Client settings screen
+    "configuration.title": ("Engineered Combustion", "Engineered Combustion"),
+    "configuration.recordedInlineFour": (
+        "Recorded Inline-4 Sound (experimental)", "Aufgenommener Reihenvierer (experimentell)"),
+    "configuration.recordedInlineFour.tooltip": (
+        "Voices a healthy running inline-4 with recordings of a real engine. "
+        "Misfiring engines always keep the normal sound.",
+        "Vertont einen gesund laufenden Reihenvierer mit Aufnahmen eines echten Motors. "
+        "Motoren mit Aussetzern behalten immer den normalen Klang."),
 
     # Layout limits
     "gui.one_flywheel_only": (

@@ -1932,8 +1932,8 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		// also the chunk a client must have in order to resolve the engine at all.
 		PacketDistributor.sendToPlayersTrackingChunk(serverLevel, new ChunkPos(worldPosition),
 			new EngineTickPayload(worldPosition, (byte) sparkMask, (byte) combustionMask,
-				engine.getCycleAngleDegrees(), (byte) engine.getArmedMask(), engine.getThermal()
-					.getCelsius()));
+				engine.getCycleAngleDegrees(), (byte) engine.getArmedMask(),
+				EngineTickPayload.Condition.of(engine)));
 	}
 
 	/**
@@ -1978,7 +1978,8 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 				emitSpark(cylinderPos);
 			if (burned) {
 				engine.triggerCombustionFlash(cylinder);
-				combustionAudio.onCombustion(level, cylinderPos, engine);
+				combustionAudio.onCombustion(level, cylinderPos, engine, cylinder,
+					level.getBlockEntity(cylinderPos) instanceof CylinderBlockEntity bore ? bore.getPistonWear() : 0.0F);
 				flowEffects.onCombustion(cylinder);
 			}
 		}
@@ -2157,8 +2158,8 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	private void tickEngineAudio() {
 		if (!(level instanceof ClientLevel clientLevel))
 			return;
-		combustionAudio.tick(clientLevel.getGameTime());
-		EngineSoundManager.tick(clientLevel, worldPosition, engine, combustionAudio.getEventRateHz());
+		combustionAudio.tick(clientLevel.getGameTime(), engine);
+		EngineSoundManager.tick(clientLevel, worldPosition, engine, combustionAudio);
 	}
 
 	/**
@@ -2304,15 +2305,9 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		return getEngineController().engine;
 	}
 
-	/**
-	 * How often this engine's combustion events are actually arriving, in events
-	 * per second, as measured on this client.
-	 *
-	 * <p>Measured rather than derived from RPM on purpose. A rate computed from
-	 * speed would be an assumption about firing; this is the firing.
-	 */
-	public float getCombustionEventRateHz() {
-		return combustionAudio.getEventRateHz();
+	/** What this client has measured of the engine's combustion. The controller's, like the state. */
+	public CombustionAudio getCombustionAudio() {
+		return getEngineController().combustionAudio;
 	}
 
 	public Axis getAxis() {

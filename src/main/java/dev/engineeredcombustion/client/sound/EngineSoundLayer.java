@@ -1,7 +1,9 @@
 package dev.engineeredcombustion.client.sound;
 
+import dev.engineeredcombustion.content.engine.CombustionAudio;
 import dev.engineeredcombustion.content.engine.EngineState;
 import dev.engineeredcombustion.content.engine.EngineTuning;
+import dev.engineeredcombustion.content.engine.EngineVoice;
 import dev.engineeredcombustion.content.engine.EngineWearMath;
 import dev.engineeredcombustion.content.engine.LubricationState;
 import dev.engineeredcombustion.content.engine.RecordedEngineAudio;
@@ -45,7 +47,8 @@ import net.minecraft.sounds.SoundEvent;
  * <h2>Recorded inline-4 layers (experimental)</h2>
  * {@link #RECORDED_R4_IDLE} and {@link #RECORDED_R4_1500} are the first recorded
  * pass: real loops of a four-cylinder engine at 1000 and 1500 RPM, cross-faded by
- * speed. They play only for an inline-4 that is genuinely running - see
+ * speed. They play only if the player has asked for them, and only for an inline-4 that is
+ * genuinely running on all four cylinders - see
  * {@link RecordedEngineAudio} - and while they do, the mechanical and combustion
  * layers fall silent, because the recording already contains both. Every other
  * engine, and an inline-4 in any other phase, sounds exactly as before. A later
@@ -56,6 +59,8 @@ public enum EngineSoundLayer {
 
 	MECHANICAL(-1),
 	COMBUSTION(-1),
+	/** Induction and gears of an engine that is firing and working. See {@link EngineVoice#loadLayerVolume}. */
+	LOAD(-1),
 	RECORDED_R4_IDLE(0),
 	RECORDED_R4_1500(1);
 
@@ -74,6 +79,7 @@ public enum EngineSoundLayer {
 		return switch (this) {
 			case MECHANICAL -> ECSounds.ENGINE_MECHANICAL.get();
 			case COMBUSTION -> ECSounds.ENGINE_COMBUSTION_LOOP.get();
+			case LOAD -> ECSounds.ENGINE_LOAD.get();
 			case RECORDED_R4_IDLE -> ECSounds.ENGINE_RECORDED_R4_IDLE.get();
 			case RECORDED_R4_1500 -> ECSounds.ENGINE_RECORDED_R4_1500.get();
 		};
@@ -88,32 +94,36 @@ public enum EngineSoundLayer {
 	 * mode does and are merely faded. For the synthetic layers the two questions
 	 * are the same one, exactly as before.
 	 */
-	public boolean isWanted(EngineState engine, float eventRateHz) {
+	public boolean isWanted(EngineState engine, CombustionAudio audio) {
 		if (isRecorded())
-			return RecordedEngineAudio.isActive(engine)
+			return RecordedEngineAudio.isActive(engine, audio.mayUseRecording())
 				&& Math.abs(engine.getMechanicalRpm()) >= EngineTuning.SOUND_MIN_AUDIBLE_RPM;
-		return volumeFor(engine, eventRateHz) > 0.0F;
+		return volumeFor(engine, audio) > 0.0F;
 	}
 
 	/**
 	 * What this layer should be playing at, right now, for this engine.
 	 *
-	 * @param eventRateHz measured combustion events per second
+	 * @param audio what its combustion events have measured out to
 	 * @return the volume, or 0 when this layer has nothing to say - which, for a
 	 *         synthetic layer, is how it asks to be retired. A recorded layer is
 	 *         retired by {@link #isWanted} instead, and may sit at 0 while wanted.
 	 */
-	public float volumeFor(EngineState engine, float eventRateHz) {
+	public float volumeFor(EngineState engine, CombustionAudio audio) {
 		if (isRecorded())
-			return RecordedEngineAudio.r4Volume(engine, recordedBand);
+			return RecordedEngineAudio.r4Volume(engine, audio.mayUseRecording(), recordedBand);
 		// The recording already contains the combustion and the mechanical texture;
 		// stacking the synthetic layers under it would double both.
-		if (!RecordedEngineAudio.syntheticVoiceAudible(engine))
+		if (!RecordedEngineAudio.syntheticVoiceAudible(engine, audio.mayUseRecording()))
 			return 0.0F;
 		return switch (this) {
 			case MECHANICAL -> mechanicalVolume(engine);
 			case COMBUSTION -> EngineTuning.SOUND_COMBUSTION_LOOP_VOLUME
-				* EngineTuning.combustionLoopBlend(eventRateHz);
+				* EngineTuning.combustionLoopBlend(audio.getEventRateHz());
+			case LOAD -> engine.isActivelyGenerating()
+				? EngineVoice.loadLayerVolume(audio.getFiringCount(engine), engine.getCylinderCount(),
+					engine.getThrottle(), engine.getLoadFactor())
+				: 0.0F;
 			default -> throw new IllegalStateException(name());
 		};
 	}
@@ -140,7 +150,9 @@ public enum EngineSoundLayer {
 			case CRANKING, STARTING -> EngineTuning.SOUND_MECHANICAL_CRANKING_VOLUME;
 			case STOPPED -> 0.0F;
 		};
-		return base * fadeNearRest(rpm);
+		return base * fadeNearRest(rpm) * EngineVoice.mechanicalGain(engine.getCylinderCount(), engine.getLoadFactor(),
+			EngineWearMath.mechanicalRoughness(engine.getWear()
+				.averageBearingWear()));
 	}
 
 	/** Eases the loop in and out over the last few RPM of rotation. */
@@ -161,11 +173,12 @@ public enum EngineSoundLayer {
 	 * mechanically worn, or both - which is a pure function of it so that it cannot
 	 * desynchronise between players.
 	 */
-	public float pitchFor(EngineState engine, float eventRateHz, long gameTime) {
+	public float pitchFor(EngineState engine, CombustionAudio audio, long gameTime) {
 		float pitch = switch (this) {
-			case MECHANICAL -> EngineTuning.mechanicalLayerPitch(engine.getMechanicalRpm());
+			case MECHANICAL, LOAD -> EngineTuning.mechanicalLayerPitch(engine.getMechanicalRpm())
+				* EngineVoice.mechanicalPitch(engine.getCylinderCount());
 			case COMBUSTION -> EngineTuning.mechanicalLayerPitch(
-				eventRateHz / EngineTuning.SOUND_COMBUSTION_PULSE_MAX_RATE_HZ * EngineTuning.SOUND_REFERENCE_RPM);
+				audio.getEventRateHz() / EngineTuning.SOUND_COMBUSTION_PULSE_MAX_RATE_HZ * EngineTuning.SOUND_REFERENCE_RPM);
 			case RECORDED_R4_IDLE, RECORDED_R4_1500 -> RecordedEngineAudio.r4Pitch(engine, recordedBand);
 		};
 		return roughen(pitch, engine, gameTime);

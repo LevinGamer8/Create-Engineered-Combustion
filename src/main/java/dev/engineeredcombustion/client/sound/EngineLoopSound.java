@@ -1,6 +1,8 @@
 package dev.engineeredcombustion.client.sound;
 
+import dev.engineeredcombustion.content.engine.CombustionAudio;
 import dev.engineeredcombustion.content.engine.EngineTuning;
+import dev.engineeredcombustion.content.engine.EngineVoice;
 import dev.engineeredcombustion.content.engine.crankshaft.CrankshaftBlockEntity;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -167,8 +169,8 @@ public class EngineLoopSound extends AbstractTickableSoundInstance {
 			return;
 		}
 
-		float eventRateHz = crankshaft.getCombustionEventRateHz();
-		if (!layer.isWanted(crankshaft.getEngineState(), eventRateHz)) {
+		CombustionAudio audio = crankshaft.getCombustionAudio();
+		if (!layer.isWanted(crankshaft.getEngineState(), audio)) {
 			// This layer has nothing left to say - the engine stopped turning, its
 			// firing rate dropped back below the aggregation threshold, or a recorded
 			// inline-4 stopped running and handed back to the mechanical layer.
@@ -177,7 +179,10 @@ public class EngineLoopSound extends AbstractTickableSoundInstance {
 		}
 		// May be zero while still wanted: a recorded band at the far end of its
 		// cross-fade stays alive, silent, rather than being restarted.
-		targetVolume = layer.volumeFor(crankshaft.getEngineState(), eventRateHz);
-		pitch = layer.pitchFor(crankshaft.getEngineState(), eventRateHz, level.getGameTime());
+		targetVolume = layer.volumeFor(crankshaft.getEngineState(), audio);
+		// Eased, because the speed arrives in steps: Create sends it when it changes,
+		// and a pitch that jumps with it is heard as a glitch and not as an engine.
+		pitch = EngineVoice.approachPitch(pitch,
+			layer.pitchFor(crankshaft.getEngineState(), audio, level.getGameTime()));
 	}
 }

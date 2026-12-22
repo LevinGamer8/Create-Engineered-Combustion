@@ -3,6 +3,7 @@ package dev.engineeredcombustion.network;
 import io.netty.buffer.ByteBuf;
 
 import dev.engineeredcombustion.EngineeredCombustion;
+import dev.engineeredcombustion.content.engine.EngineState;
 import dev.engineeredcombustion.content.engine.EngineTuning;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.codec.ByteBufCodecs;
@@ -78,15 +79,17 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
  *                         inducted charge. One byte, and it is what lets the client
  *                         tell a compressing cylinder from a pumping one without
  *                         running the simulation
+ * @param condition        temperature, throttle and load, as of the same tick
  */
 public record EngineTickPayload(BlockPos controllerPos, byte sparkMask, byte combustionMask,
-	float cycleAngleDegrees, byte armedMask, float celsius) implements CustomPacketPayload {
+	float cycleAngleDegrees, byte armedMask, Condition condition) implements CustomPacketPayload {
 
 	public static final Type<EngineTickPayload> TYPE =
 		new Type<>(EngineeredCombustion.asResource("engine_tick"));
 
 	/**
-	 * Fifteen bytes on the wire: the packed position, the three masks and the angle.
+	 * Twenty-one bytes on the wire: the packed position, three masks, the angle and
+	 * the condition.
 	 *
 	 * <p>A byte per mask rather than a var-int, because
 	 * {@link EngineTuning#MAX_CYLINDERS} is 4 and a byte covers eight. Raising the
@@ -98,8 +101,40 @@ public record EngineTickPayload(BlockPos controllerPos, byte sparkMask, byte com
 			ByteBufCodecs.BYTE, EngineTickPayload::combustionMask,
 			ByteBufCodecs.FLOAT, EngineTickPayload::cycleAngleDegrees,
 			ByteBufCodecs.BYTE, EngineTickPayload::armedMask,
-			ByteBufCodecs.FLOAT, EngineTickPayload::celsius,
+			Condition.STREAM_CODEC, EngineTickPayload::condition,
 			EngineTickPayload::new);
+
+	/**
+	 * How the engine is doing, as opposed to what it just did: what the client shows
+	 * and sounds like, and could not work out for itself.
+	 *
+	 * @param celsius  its temperature
+	 * @param throttle the throttle it is being given, in 1/255
+	 * @param load     how hard its network leans on it, in 1/255
+	 */
+	public record Condition(float celsius, byte throttle, byte load) {
+
+		public static final StreamCodec<ByteBuf, Condition> STREAM_CODEC =
+			StreamCodec.composite(ByteBufCodecs.FLOAT, Condition::celsius,
+				ByteBufCodecs.BYTE, Condition::throttle,
+				ByteBufCodecs.BYTE, Condition::load,
+				Condition::new);
+
+		public static Condition of(EngineState engine) {
+			return new Condition(engine.getThermal()
+				.getCelsius(), pack(engine.getThrottle()), pack(engine.getLoadFactor()));
+		}
+
+		public void applyTo(EngineState engine) {
+			engine.getThermal()
+				.setCelsius(celsius);
+			engine.setObservedEffort((throttle & 0xFF) / 255.0F, (load & 0xFF) / 255.0F);
+		}
+
+		private static byte pack(float fraction) {
+			return (byte) Math.round(EngineTuning.clamp01(fraction) * 255.0F);
+		}
+	}
 
 	/** Whether any cylinder did anything this tick. A phase anchor alone is not an event. */
 	public boolean hasEvents() {

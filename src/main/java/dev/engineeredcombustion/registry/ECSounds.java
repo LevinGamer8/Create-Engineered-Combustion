@@ -105,6 +105,12 @@ public class ECSounds {
 	public static final DeferredHolder<SoundEvent, SoundEvent> ENGINE_RECORDED_R4_WARM_START =
 		register("engine_recorded_r4_warm_start");
 
+	/**
+	 * An engine that is working: air rushing in and gears being leant on, over the
+	 * mechanical bed. Contains no firing, and is played only while there is some.
+	 */
+	public static final DeferredHolder<SoundEvent, SoundEvent> ENGINE_LOAD = register("engine_load");
+
 	/** Fires once, on the STARTING to RUNNING transition. */
 	public static final DeferredHolder<SoundEvent, SoundEvent> ENGINE_START = register("engine_start");
 

@@ -19,8 +19,9 @@ import java.util.List;
  * starting, coasting, and being spun by the network without firing are all
  * honestly the mechanical layer, and must stay that way: a dead engine being
  * motored must never sound like a running car. {@link #isActive} demands the
- * RUNNING phase <i>and</i> {@link EngineState#isActivelyGenerating()}, the one
- * authoritative "combustion is genuinely happening" predicate.
+ * RUNNING phase, {@link EngineState#isActivelyGenerating()}, <i>and</i> all four
+ * cylinders firing: it is a recording of a healthy engine, so a sick one does not
+ * get it.
  *
  * <h2>What it replaces, and what it does not</h2>
  * While active, the recording already contains the combustion, the valvetrain
@@ -91,14 +92,23 @@ public final class RecordedEngineAudio {
 	/**
 	 * Whether this engine plays the recorded layers instead of its synthetic voice.
 	 *
-	 * <p>The exact condition: four cylinders, RUNNING, and actively generating.
+	 * <p>The exact condition: four cylinders, RUNNING, actively generating, and
+	 * {@code steady} - every one of the four firing, see {@link CylinderFiringMonitor}.
+	 * The recording is of an engine with nothing wrong with it. Played over one that
+	 * is missing a beat it would hide exactly what the player needs to hear, so an
+	 * inline-4 with a dead cylinder goes back to one pulse per real combustion.
+	 *
+	 * @param steady whether every cylinder is firing cleanly, and the player has
+	 *               asked for the recordings at all
 	 */
-	public static boolean isActive(EngineState engine) {
-		return isActive(engine.getCylinderCount(), engine.getPhase(), engine.isActivelyGenerating());
+	public static boolean isActive(EngineState engine, boolean steady) {
+		return isActive(engine.getCylinderCount(), engine.getPhase(), engine.isActivelyGenerating(), steady);
 	}
 
-	public static boolean isActive(int cylinderCount, EnginePhase phase, boolean activelyGenerating) {
-		return cylinderCount == RECORDED_CYLINDER_COUNT && phase == EnginePhase.RUNNING && activelyGenerating;
+	public static boolean isActive(int cylinderCount, EnginePhase phase, boolean activelyGenerating,
+		boolean steady) {
+		return cylinderCount == RECORDED_CYLINDER_COUNT && phase == EnginePhase.RUNNING && activelyGenerating
+			&& steady;
 	}
 
 	/**
@@ -107,8 +117,8 @@ public final class RecordedEngineAudio {
 	 * when the recording is speaking for the engine. The combustion events
 	 * themselves happen either way; this only decides whether they get a sound.
 	 */
-	public static boolean syntheticVoiceAudible(EngineState engine) {
-		return !isActive(engine);
+	public static boolean syntheticVoiceAudible(EngineState engine, boolean steady) {
+		return !isActive(engine, steady);
 	}
 
 	/**
@@ -157,8 +167,8 @@ public final class RecordedEngineAudio {
 	}
 
 	/** The volume band {@code index} of {@link #R4_BANDS} should play at for this engine, or 0. */
-	public static float r4Volume(EngineState engine, int index) {
-		if (!isActive(engine))
+	public static float r4Volume(EngineState engine, boolean steady, int index) {
+		if (!isActive(engine, steady))
 			return 0.0F;
 		return VOLUME * bandWeight(R4_BANDS, index, sampleRpm(engine.getMechanicalRpm()));
 	}

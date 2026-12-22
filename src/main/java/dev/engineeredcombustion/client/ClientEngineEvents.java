@@ -51,9 +51,8 @@ public final class ClientEngineEvents {
 			return;
 		crankshaft.getEngineState()
 			.correctCyclePhase(payload.cycleAngleDegrees(), payload.armedMask());
-		crankshaft.getEngineState()
-			.getThermal()
-			.setCelsius(payload.celsius());
+		payload.condition()
+			.applyTo(crankshaft.getEngineState());
 		if (payload.hasEvents())
 			crankshaft.playCombustionEvents(payload.sparkMask(), payload.combustionMask());
 	}

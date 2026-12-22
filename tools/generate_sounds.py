@@ -418,6 +418,31 @@ def engine_combustion_loop():
     return normalize(body_periodic(buf, 0.60), 0.72)
 
 
+def engine_load():
+    """
+    An engine being leant on: induction roar and loaded gears, no firing in it.
+
+    Played over the mechanical bed in proportion to throttle, load and how many
+    cylinders are firing. Like the bed it free-runs, so it has no transients at
+    all - anything with an attack would be heard as a combustion that never
+    happened. What makes it breathe is a slow swell, four to the loop.
+    """
+    dur = 2.0
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    swell = 0.5 - 0.5 * np.cos(2.0 * np.pi * 2.0 * t)
+
+    roar = periodic(noise(n), lambda v: highpass(lowpass(v, 520.0), 90.0))
+    hiss = periodic(noise(n), lambda v: highpass(lowpass(v, 1500.0), 600.0))
+    buf = roar * (0.60 + 0.28 * swell) + hiss * (0.10 + 0.08 * swell)
+
+    # Meshing gears under load: whole cycles over the loop, close enough in pitch
+    # to beat slowly against each other.
+    for cycles, level in ((156, 0.10), (159, 0.08), (312, 0.035)):
+        buf += np.sin(2.0 * np.pi * cycles / dur * t) * level * (0.7 + 0.3 * swell)
+    return normalize(body_periodic(buf, 0.55), 0.60)
+
+
 # ------------------------------------------------------------------ one-shots
 
 def engine_spark():
@@ -619,9 +644,10 @@ def engine_stop():
 # own name, so adding, removing or reordering an entry cannot silently re-roll the
 # noise any other asset is built from. Each file is reproducible on its own.
 SOUNDS = {
-    # The two continuous layers.
+    # The continuous layers.
     "engine_mechanical": engine_mechanical,
     "engine_combustion_loop": engine_combustion_loop,
+    "engine_load": engine_load,
     # One charge burning, three ways.
     "engine_fire_1": engine_fire_1,
     "engine_fire_2": engine_fire_2,

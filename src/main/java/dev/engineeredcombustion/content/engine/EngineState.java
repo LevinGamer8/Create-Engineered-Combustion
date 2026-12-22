@@ -1865,6 +1865,12 @@ public final class EngineState {
 		return throttle;
 	}
 
+	/** Client only: what the server last said this engine was being asked to do. */
+	public void setObservedEffort(float throttle, float loadFactor) {
+		this.throttle = throttle;
+		this.loadFactor = loadFactor;
+	}
+
 	/** Speed the current throttle setting is asking the engine to hold. */
 	public float getTargetRpm() {
 		return targetRpm;

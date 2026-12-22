@@ -364,5 +364,9 @@
   "engineered_combustion.ponder.the_four_stroke_cycle.text_3": "3. Arbeiten. Die Zündkerze zündet es, und die Kurbelwelle wird angetrieben.",
   "engineered_combustion.ponder.the_four_stroke_cycle.text_4": "4. Ausstoßen. Das andere Ventil öffnet, das verbrannte Gas geht in den Auspuff.",
   "engineered_combustion.ponder.the_four_stroke_cycle.text_5": "Nur ein Takt treibt an. Das Schwungrad trägt den Motor durch die übrigen.",
-  "engineered_combustion.ponder.the_four_stroke_cycle.text_6": "Deshalb stampft ein Einzylinder, und deshalb laufen mehr Zylinder runder."
+  "engineered_combustion.ponder.the_four_stroke_cycle.text_6": "Deshalb stampft ein Einzylinder, und deshalb laufen mehr Zylinder runder.",
+  "subtitles.engineered_combustion.engine_load": "Motor arbeitet schwer",
+  "engineered_combustion.configuration.title": "Engineered Combustion",
+  "engineered_combustion.configuration.recordedInlineFour": "Aufgenommener Reihenvierer (experimentell)",
+  "engineered_combustion.configuration.recordedInlineFour.tooltip": "Vertont einen gesund laufenden Reihenvierer mit Aufnahmen eines echten Motors. Motoren mit Aussetzern behalten immer den normalen Klang."
 }

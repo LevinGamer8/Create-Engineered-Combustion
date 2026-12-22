@@ -138,6 +138,7 @@ var simulationTestClasses = [
     "EngineWearTests",
     // Milestone 16: warm-up, cooling, overheating and what they cost.
     "EngineThermalTests",
+    "EngineVoiceTests",
     "EngineEventTests",
     // Milestone 15A/15A.1 prototype. Drives src/prototype/java, which nothing in
     // the mod depends on.
