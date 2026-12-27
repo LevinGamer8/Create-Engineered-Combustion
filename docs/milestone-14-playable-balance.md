@@ -60,6 +60,19 @@ one. Before, a Carburetor holding one mod's gasoline refused the other's.
 Every part has a "Hold [Shift]" description, in English and German, saying where
 it goes and what it needs.
 
+## Checked in game
+
+On a dedicated server with NeoForge 21.1.269, Create 6.0.10, CDG 1.3.16, Crafts &
+Additions 1.7.2 and New Age 1.2.0, on CDG gasoline at full throttle:
+
+| Engine | Load | Speed | Stress |
+| --- | --- | --- | --- |
+| Inline-1 | one Alternator | 192 RPM | 12288 of 15360 SU |
+| Inline-1 | one New Age Generator Coil | 192 RPM | 4608 of 15360 SU |
+| Inline-4 | none | 192 RPM | 0 of 61440 SU |
+
+Crafts & Additions 1.7.2 itself needs NeoForge 21.1.248 or newer.
+
 ## Not done
 
 There is no Ponder scene. Exhaust, cooling, V and boxer layouts are still future
