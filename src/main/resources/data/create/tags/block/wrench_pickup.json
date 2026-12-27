@@ -1,0 +1,8 @@
+{
+  "replace": false,
+  "values": [
+    "engineered_combustion:cylinder",
+    "engineered_combustion:carburetor",
+    "engineered_combustion:oil_sump"
+  ]
+}

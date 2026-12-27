@@ -439,24 +439,32 @@ public final class EngineTuning {
 	// --- fuel ---------------------------------------------------------------
 
 	/**
-	 * Gasoline drawn per combustion event, in millibuckets. Charged per <i>firing
-	 * event</i>, never per tick, so consumption scales with engine speed exactly
-	 * like a real engine: one revolution, one charge.
-	 *
-	 * <p>That is also the whole of the throttle's effect on fuel use, and it is
-	 * deliberately the whole of it - there is no separate throttle term. A faster
-	 * engine simply completes more revolutions per second, so it fires more often
-	 * and burns proportionally more:
-	 *
-	 * <pre>
-	 *  64 RPM (idle)          1.07 firings/s   1000 mB lasts ~15.6 min
-	 * 192 RPM (full throttle) 3.20 firings/s   1000 mB lasts ~5.2 min
-	 * </pre>
+	 * Fuel charges one combustion event burns. Charged per <i>firing event</i>,
+	 * never per tick, so consumption scales with engine speed: one revolution, one
+	 * charge per cylinder. That is the whole of the throttle's effect on fuel use.
 	 *
 	 * <p>Pre-start firing attempts are charged the same amount - a real engine
 	 * burns fuel while you crank it too.
 	 */
-	public static final int FUEL_PER_COMBUSTION_MB = 1;
+	public static final int FUEL_CHARGES_PER_COMBUSTION = 1;
+
+	/**
+	 * Default number of combustion events one millibucket of gasoline pays for; a
+	 * server can change it, see {@code ECConfig}. Metered by {@link FuelMeter}.
+	 *
+	 * <pre>
+	 *  per cylinder            firings/s   gasoline    1000 mB lasts
+	 *  64 RPM (idle)             1.07      0.53 mB/s     ~31 min
+	 * 192 RPM (full throttle)    3.20      1.60 mB/s     ~10 min
+	 * </pre>
+	 *
+	 * <p>Together with {@link #STRESS_CAPACITY_PER_RPM} this is 9600 SU per mB/s.
+	 * Create: Diesel Generators' engines on the same gasoline, untouched by
+	 * upgrades, get 4096 (normal), 6144 (modular) and 12288 (huge). An engine that
+	 * is built from parts, needs oil and wears out has to beat the two small ones
+	 * to be worth building, and stays below the huge one.
+	 */
+	public static final int COMBUSTIONS_PER_FUEL_MB = 2;
 
 	/** Carburetor tank size, in millibuckets. */
 	public static final int CARBURETOR_CAPACITY_MB = 1000;
@@ -601,8 +609,16 @@ public final class EngineTuning {
 
 	// --- stress -------------------------------------------------------------
 
-	/** Capacity per RPM, Create's convention. 32 * 64 RPM = 2048 SU at idle. */
-	public static final double STRESS_CAPACITY_PER_RPM = 32.0D;
+	/**
+	 * Default capacity per RPM of one healthy cylinder, Create's convention: 5120 SU
+	 * at idle, 15360 SU at full throttle. A server can change it, see
+	 * {@code ECConfig}.
+	 *
+	 * <p>An Alternator from Create Crafts &amp; Additions takes 64 SU per RPM by
+	 * default. At 80 a single cylinder drives one with a margin, and keeps driving
+	 * it until its compression has dropped to 80 %.
+	 */
+	public static final double STRESS_CAPACITY_PER_RPM = 80.0D;
 
 	/**
 	 * Parasitic load an engine imposes while it is <i>not</i> generating, per RPM.
@@ -613,9 +629,9 @@ public final class EngineTuning {
 	 * engine fights its own friction inside the simulation and must not also be
 	 * billed for it on the network it is feeding.
 	 *
-	 * <p>1/32nd of the capacity a running engine provides, so motoring a dead
+	 * <p>1/80th of the capacity a running engine provides, so motoring a dead
 	 * engine is felt without being punitive: at 64 RPM one dead engine costs 64 SU
-	 * against the 2048 SU a single running engine supplies. Ten of them cost 640 SU
+	 * against the 5120 SU a single running engine supplies. Ten of them cost 640 SU
 	 * - noticeable, still affordable, and exactly the discouragement a wall of
 	 * unfuelled engines should get.
 	 */

@@ -6,6 +6,7 @@ import dev.engineeredcombustion.registry.ECBlockEntityTypes;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 
 /** Client-only entry point. */
@@ -18,6 +19,7 @@ public class EngineeredCombustionClient {
 		ECPartialModels.init();
 
 		modEventBus.addListener(EngineeredCombustionClient::registerRenderers);
+		modEventBus.addListener((FMLClientSetupEvent event) -> ECTooltips.register());
 	}
 
 	private static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {

@@ -119,6 +119,7 @@ var simulationTestClasses = [
     "LastPowerStrokeTests",
     "EngineCoastDownTests",
     "EngineWearTests",
+    "FuelMeterTests",
 ]
 
 var simulationTestTasks = simulationTestClasses.collect { className ->

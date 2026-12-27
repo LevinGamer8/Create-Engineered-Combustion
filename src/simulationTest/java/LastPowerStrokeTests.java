@@ -39,7 +39,7 @@ public class LastPowerStrokeTests {
 		}
 
 		public boolean hasFuel() {
-			return mb >= EngineTuning.FUEL_PER_COMBUSTION_MB;
+			return mb >= EngineTuning.FUEL_CHARGES_PER_COMBUSTION;
 		}
 
 		public boolean consume(int amount) {
@@ -151,7 +151,7 @@ public class LastPowerStrokeTests {
 	static void exactlyOneMillibucket() {
 		section("ONE MILLIBUCKET BUYS EXACTLY ONE COMPLETE STROKE");
 
-		Engine engine = new Engine(1, EngineTuning.FUEL_PER_COMBUSTION_MB);
+		Engine engine = new Engine(1, EngineTuning.FUEL_CHARGES_PER_COMBUSTION);
 		// Cranked by hand so the crank reliably crosses the firing angle.
 		for (int tick = 0; tick < 200; tick++)
 			engine.tickHeldAt(32.0F);
@@ -335,7 +335,7 @@ public class LastPowerStrokeTests {
 		start(r4);
 
 		// Leave just two charges in the tank, then run until everything stops.
-		r4.tank.mb = 2 * EngineTuning.FUEL_PER_COMBUSTION_MB;
+		r4.tank.mb = 2 * EngineTuning.FUEL_CHARGES_PER_COMBUSTION;
 		int drawsBefore = r4.tank.draws;
 		int combustionsBefore = r4.totalCombustions();
 

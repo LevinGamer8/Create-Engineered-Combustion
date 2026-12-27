@@ -614,7 +614,7 @@ public final class EngineState {
 				// produce power. Four cylinders therefore draw four charges per
 				// revolution, which is exactly why an inline-4 burns four times the
 				// gasoline of a single at the same speed.
-				if (canIgniteNewCharge && turningForwards && fuel.consume(EngineTuning.FUEL_PER_COMBUSTION_MB)) {
+				if (canIgniteNewCharge && turningForwards && fuel.consume(EngineTuning.FUEL_CHARGES_PER_COMBUSTION)) {
 					firedThisRevolution[cylinder] = true;
 					// Bought and paid for at this tick's price. Nothing may revalue it
 					// afterwards - see powerStrokeStrength.

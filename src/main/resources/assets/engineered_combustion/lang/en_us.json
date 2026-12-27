@@ -144,5 +144,15 @@
   "engineered_combustion.gui.wear_risk.overspeed": "Overspeed",
   "engineered_combustion.gui.wear_risk.heavy_load": "Heavy Load",
   "engineered_combustion.gui.stop_engine_before_servicing": "Stop the engine before servicing",
-  "engineered_combustion.gui.value.unavailable": "Unavailable"
+  "engineered_combustion.gui.value.unavailable": "Unavailable",
+  "block.engineered_combustion.crankshaft.tooltip.summary": "The base of an _engine_. Put a _Cylinder_ on top, an _Oil Sump_ below and a _Flywheel_ on one end. Up to _four_ in a row form one engine. _Right-click_ with an empty hand to switch the ignition, then turn it with a _Hand Crank_ to start.",
+  "block.engineered_combustion.cylinder.tooltip.summary": "Goes on top of a _Crankshaft_. Right-click it with a _Piston Assembly_ and a _Spark Plug_ to install them.",
+  "block.engineered_combustion.flywheel.tooltip.summary": "Goes on _one_ end of the engine and supplies its power. Every engine needs exactly _one_. Values are per _firing cylinder_.",
+  "block.engineered_combustion.carburetor.tooltip.summary": "Goes on top of any _one_ Cylinder and feeds the whole engine. Fill it with _Gasoline_, from this mod or another. The value box on its side sets the _throttle_.",
+  "block.engineered_combustion.oil_sump.tooltip.summary": "Goes below any _one_ Crankshaft and lubricates the whole engine. Fill it with _Engine Oil_. Running _dry_ makes the engine weak and wears it out quickly.",
+  "item.engineered_combustion.air_filter.tooltip.summary": "Right-click a _Carburetor_ to install it. Without one the cylinders wear _four times_ as fast.",
+  "item.engineered_combustion.piston_assembly.tooltip.summary": "Right-click a _Cylinder_ to install it. Replace it with a new one when _compression_ gets low.",
+  "item.engineered_combustion.spark_plug.tooltip.summary": "Right-click a _Cylinder_ to install it. A cylinder without one does not fire.",
+  "item.engineered_combustion.redstone_control_module.tooltip.summary": "Right-click a _Crankshaft_ to install it. Lets _redstone_ control ignition, throttle or both.",
+  "item.engineered_combustion.petroleum_residue.tooltip.summary": "Left over when _Crude Oil_ is heated in a _Mixer_, whichever mod the crude comes from. Mix with a _Zinc Nugget_ to make _Engine Oil_."
 }

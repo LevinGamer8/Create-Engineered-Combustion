@@ -36,7 +36,7 @@ public class EngineWearTests {
 		}
 
 		public boolean hasFuel() {
-			return mb >= EngineTuning.FUEL_PER_COMBUSTION_MB;
+			return mb >= EngineTuning.FUEL_CHARGES_PER_COMBUSTION;
 		}
 
 		public boolean consume(int amount) {
@@ -665,8 +665,8 @@ public class EngineWearTests {
 		int healthyBurned = 400000 - healthy.tank.mb;
 		int wornBurned = 400000 - worn.tank.mb;
 		check("both burn exactly one charge per combustion event",
-			healthyBurned == healthy.state.getCombustionEventId(0) * EngineTuning.FUEL_PER_COMBUSTION_MB
-				&& wornBurned == worn.state.getCombustionEventId(0) * EngineTuning.FUEL_PER_COMBUSTION_MB,
+			healthyBurned == healthy.state.getCombustionEventId(0) * EngineTuning.FUEL_CHARGES_PER_COMBUSTION
+				&& wornBurned == worn.state.getCombustionEventId(0) * EngineTuning.FUEL_CHARGES_PER_COMBUSTION,
 			healthyBurned + " mB / " + healthy.state.getCombustionEventId(0) + " bangs healthy, " + wornBurned
 				+ " mB / " + worn.state.getCombustionEventId(0) + " bangs worn");
 		check("so the worn engine gets less work out of the same charge",

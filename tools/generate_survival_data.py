@@ -345,6 +345,9 @@ RECIPES = {
 # A pack can therefore join either one, and joining the conventional one makes
 # the fluid work in every mod that reads the same convention rather than only
 # in this one.
+ENGINE_BLOCKS = ["crankshaft", "cylinder", "flywheel", "carburetor", "oil_sump"]
+
+
 def fluid_pair(name):
     return [me(name), me("flowing_" + name)]
 
@@ -365,8 +368,18 @@ TAGS = {
     # so an ore-doubling mod that saw it in that tag would either duplicate the
     # block outright or fail to find a smelting result for it. It is a rock that
     # is processed, not an ore that is refined.
-    "minecraft/tags/block/mineable/pickaxe": {"replace": False, "values": [me("oil_shale")]},
+    #
+    # The engine blocks have to be in the pickaxe tag as well. They are declared
+    # with `requiresCorrectToolForDrops`, and a block no tool is correct for drops
+    # nothing at all, whatever its loot table says.
+    "minecraft/tags/block/mineable/pickaxe": {
+        "replace": False, "values": [me(b) for b in ENGINE_BLOCKS + ["oil_shale"]]},
     "minecraft/tags/block/needs_stone_tool": {"replace": False, "values": [me("oil_shale")]},
+
+    # Lets a Wrench pick up the parts that are not Create kinetic blocks. The
+    # Crankshaft and the Flywheel are, and support it already.
+    "create/tags/block/wrench_pickup": {
+        "replace": False, "values": [me(b) for b in ("cylinder", "carburetor", "oil_sump")]},
 }
 
 

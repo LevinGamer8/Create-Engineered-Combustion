@@ -9,9 +9,12 @@ import com.simibubi.create.foundation.blockEntity.behaviour.ValueBoxTransform;
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollValueBehaviour;
 
 import dev.engineeredcombustion.content.engine.EngineTuning;
+import dev.engineeredcombustion.content.engine.FuelMeter;
+import dev.engineeredcombustion.content.fuel.BlendingFluidTank;
 import dev.engineeredcombustion.content.fuel.EngineFuel;
 import dev.engineeredcombustion.foundation.ECLang;
 import dev.engineeredcombustion.registry.ECBlockEntityTypes;
+import dev.engineeredcombustion.registry.ECConfig;
 import dev.engineeredcombustion.registry.ECItems;
 import net.createmod.catnip.math.VecHelper;
 import net.minecraft.ChatFormatting;
@@ -52,6 +55,7 @@ import net.neoforged.neoforge.fluids.capability.templates.FluidTank;
 public class CarburetorBlockEntity extends SmartBlockEntity implements IHaveGoggleInformation {
 
 	private static final String KEY_TANK = "Tank";
+	private static final String KEY_PAID_CHARGES = "PaidFuelCharges";
 	private static final String KEY_AIR_FILTER = "AirFilter";
 
 	/**
@@ -78,8 +82,10 @@ public class CarburetorBlockEntity extends SmartBlockEntity implements IHaveGogg
 	private int ticksSinceTankSync = EngineTuning.TANK_SYNC_INTERVAL_TICKS;
 	private int lastSyncedLevelStep = -1;
 
+	private final FuelMeter fuelMeter = new FuelMeter();
+
 	/** Rejects anything that is not gasoline, so pipes cannot push junk into it. */
-	private final FluidTank tank = new FluidTank(EngineTuning.CARBURETOR_CAPACITY_MB, EngineFuel::isValidFuel) {
+	private final FluidTank tank = new BlendingFluidTank(EngineTuning.CARBURETOR_CAPACITY_MB, EngineFuel::isValidFuel) {
 
 		@Override
 		protected void onContentsChanged() {
@@ -153,16 +159,25 @@ public class CarburetorBlockEntity extends SmartBlockEntity implements IHaveGogg
 		return EngineFuel.isValidFuel(tank.getFluid());
 	}
 
-	public boolean hasFuel(int millibuckets) {
-		return holdsValidFuel() && tank.getFluidAmount() >= millibuckets;
+	/** Whether {@code charges} combustion events can be paid for. */
+	public boolean hasFuel(int charges) {
+		int needed = fuelMeter.millibucketsNeeded(charges, ECConfig.combustionsPerFuelMb());
+		return needed == 0 || holdsValidFuel() && tank.getFluidAmount() >= needed;
 	}
 
-	/** @return true only when the full amount was removed. */
-	public boolean consumeFuel(int millibuckets) {
-		if (!hasFuel(millibuckets))
+	/** @return true only when the full amount was paid for. */
+	public boolean consumeFuel(int charges) {
+		if (!hasFuel(charges))
 			return false;
-		FluidStack drained = tank.drain(millibuckets, IFluidHandler.FluidAction.EXECUTE);
-		return drained.getAmount() == millibuckets;
+		int perMb = ECConfig.combustionsPerFuelMb();
+		int needed = fuelMeter.millibucketsNeeded(charges, perMb);
+		// Metered before the drain, because draining marks the tank for saving.
+		fuelMeter.burn(charges, needed, perMb);
+		if (needed > 0)
+			tank.drain(needed, IFluidHandler.FluidAction.EXECUTE);
+		else
+			setChanged();
+		return true;
 	}
 
 	// --- fuel level, for the float bowl -------------------------------------
@@ -241,6 +256,7 @@ public class CarburetorBlockEntity extends SmartBlockEntity implements IHaveGogg
 	protected void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
 		super.read(tag, registries, clientPacket);
 		tank.readFromNBT(registries, tag.getCompound(KEY_TANK));
+		fuelMeter.setPaidCharges(tag.getInt(KEY_PAID_CHARGES));
 		airFilterInstalled = tag.getBoolean(KEY_AIR_FILTER);
 		lastSyncedLevelStep = getFuelLevelStep();
 	}
@@ -249,6 +265,7 @@ public class CarburetorBlockEntity extends SmartBlockEntity implements IHaveGogg
 	protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
 		super.write(tag, registries, clientPacket);
 		tag.put(KEY_TANK, tank.writeToNBT(registries, new CompoundTag()));
+		tag.putInt(KEY_PAID_CHARGES, fuelMeter.getPaidCharges());
 		tag.putBoolean(KEY_AIR_FILTER, airFilterInstalled);
 	}
 

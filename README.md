@@ -263,6 +263,13 @@ for what writes what, why the resolutions differ, and the two model invariants
   when it is missing. The goggles name the worn part and the reason it is wearing,
   and servicing needs a stopped engine. See
   [`docs/milestone-13-wear-maintenance.md`](docs/milestone-13-wear-maintenance.md).
+* **Milestone 14** - playable in a pack: dedicated servers start again, mined engine
+  blocks drop themselves, and one cylinder supplies 80 SU per RPM on half the
+  gasoline, which puts the engines between Create: Diesel Generators' modular and
+  huge engines in fuel efficiency. Both values are in the server config. Gasoline
+  from different mods can share a Carburetor, and every part explains itself in a
+  tooltip. See
+  [`docs/milestone-14-playable-balance.md`](docs/milestone-14-playable-balance.md).
 
 ## License
 

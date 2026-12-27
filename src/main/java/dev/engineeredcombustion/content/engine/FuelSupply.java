@@ -20,7 +20,7 @@ public interface FuelSupply {
 		}
 
 		@Override
-		public boolean consume(int millibuckets) {
+		public boolean consume(int charges) {
 			return false;
 		}
 	};
@@ -34,5 +34,5 @@ public interface FuelSupply {
 	 * @return true only if the full amount was actually removed. A false return
 	 *         means the combustion event must not happen.
 	 */
-	boolean consume(int millibuckets);
+	boolean consume(int charges);
 }
