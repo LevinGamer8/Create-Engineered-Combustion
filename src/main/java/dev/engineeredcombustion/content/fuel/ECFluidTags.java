@@ -43,11 +43,9 @@ import net.minecraft.world.level.material.Fluid;
  * mod happened to create it.
  *
  * <h2>Deliberately no hardcoded external IDs</h2>
- * Create: Diesel Generators and TFMG are not dependencies, are not on this
- * project's classpath, and their 1.21.1 fluid identifiers were not available to
- * verify here. Guessing them would produce a tag entry that silently matches
- * nothing, which is strictly worse than a documented absence - so the
- * integration point is these tags, and it is documented instead.
+ * Create: Diesel Generators 1.3.16 puts its own fluids in {@code c:gasoline} and
+ * {@code c:crude_oil}, and its engines and distillation read the same two tags, so
+ * the two mods share fuel in both directions with neither naming the other.
  */
 public final class ECFluidTags {
 

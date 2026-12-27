@@ -8,6 +8,7 @@ import com.simibubi.create.api.equipment.goggles.IHaveGoggleInformation;
 
 import dev.engineeredcombustion.content.engine.EngineTuning;
 import dev.engineeredcombustion.content.engine.LubricationState;
+import dev.engineeredcombustion.content.fuel.BlendingFluidTank;
 import dev.engineeredcombustion.content.fuel.EngineLubricant;
 import dev.engineeredcombustion.foundation.ECLang;
 import dev.engineeredcombustion.registry.ECBlockEntityTypes;
@@ -41,7 +42,7 @@ public class OilSumpBlockEntity extends BlockEntity implements IHaveGoggleInform
 	private static final String KEY_TANK = "Tank";
 
 	/** Rejects anything that is not engine oil, so pipes cannot push junk into it. */
-	private final FluidTank tank = new FluidTank(EngineTuning.OIL_CAPACITY_MB, EngineLubricant::isValidOil) {
+	private final FluidTank tank = new BlendingFluidTank(EngineTuning.OIL_CAPACITY_MB, EngineLubricant::isValidOil) {
 
 		@Override
 		protected void onContentsChanged() {

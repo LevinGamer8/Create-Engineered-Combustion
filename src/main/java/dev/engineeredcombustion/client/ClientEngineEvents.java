@@ -1,7 +1,10 @@
 package dev.engineeredcombustion.client;
 
+import org.jetbrains.annotations.Nullable;
+
 import dev.engineeredcombustion.content.engine.crankshaft.CrankshaftBlockEntity;
 import dev.engineeredcombustion.network.EngineCombustionEventsPayload;
+import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 
@@ -20,6 +23,12 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 public final class ClientEngineEvents {
 
 	private ClientEngineEvents() {
+	}
+
+	/** The player at this client, typed so that callers never touch a client class. */
+	@Nullable
+	public static Player localPlayer() {
+		return Minecraft.getInstance().player;
 	}
 
 	/**

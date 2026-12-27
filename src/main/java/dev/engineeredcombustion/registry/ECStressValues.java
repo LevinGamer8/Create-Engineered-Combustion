@@ -23,8 +23,8 @@ import dev.engineeredcombustion.content.engine.flywheel.EngineFlywheelBlockEntit
  * <p>Capacity is per RPM, so it scales with the engine's actual speed exactly
  * like Create's own generators - Create multiplies the registered value by the
  * generator's speed in {@code KineticNetwork#getActualCapacityOf}. An engine
- * idling at 64 RPM supplies 2048 SU; one at full throttle, 192 RPM, supplies
- * 6144 SU; one coasting down at 20 RPM supplies only 640 SU.
+ * idling at 64 RPM supplies 5120 SU; one at full throttle, 192 RPM, supplies
+ * 15360 SU, per cylinder.
  *
  * <p>That is also the whole of the throttle's effect on stress, and deliberately
  * so: opening the throttle buys capacity only by actually turning faster, which
@@ -36,7 +36,7 @@ public class ECStressValues {
 
 	public static void register() {
 		BlockStressValues.CAPACITIES.register(ECBlocks.FLYWHEEL.get(),
-			() -> EngineTuning.STRESS_CAPACITY_PER_RPM);
+			ECConfig::stressCapacityPerRpm);
 
 		// The parasitic cost of turning a dead engine over. Registered
 		// unconditionally, because Create's registry is per *block*; which of the

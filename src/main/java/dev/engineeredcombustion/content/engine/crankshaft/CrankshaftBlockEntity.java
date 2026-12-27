@@ -12,6 +12,7 @@ import com.simibubi.create.foundation.blockEntity.behaviour.CenteredSideValueBox
 import com.simibubi.create.foundation.blockEntity.behaviour.scrollValue.ScrollOptionBehaviour;
 import com.simibubi.create.infrastructure.config.AllConfigs;
 
+import dev.engineeredcombustion.client.ClientEngineEvents;
 import dev.engineeredcombustion.client.sound.EngineSoundManager;
 import dev.engineeredcombustion.content.engine.CombustionAudio;
 import dev.engineeredcombustion.content.engine.EngineAssemblyStatus;
@@ -42,7 +43,6 @@ import dev.engineeredcombustion.registry.ECItems;
 import dev.engineeredcombustion.registry.ECSounds;
 import net.createmod.catnip.lang.LangBuilder;
 import net.minecraft.ChatFormatting;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -419,13 +419,13 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 		@Override
 		public boolean hasFuel() {
 			CarburetorBlockEntity carburetor = getCarburetor();
-			return carburetor != null && carburetor.hasFuel(EngineTuning.FUEL_PER_COMBUSTION_MB);
+			return carburetor != null && carburetor.hasFuel(EngineTuning.FUEL_CHARGES_PER_COMBUSTION);
 		}
 
 		@Override
-		public boolean consume(int millibuckets) {
+		public boolean consume(int charges) {
 			CarburetorBlockEntity carburetor = getCarburetor();
-			return carburetor != null && carburetor.consumeFuel(millibuckets);
+			return carburetor != null && carburetor.consumeFuel(charges);
 		}
 	};
 
@@ -3003,14 +3003,14 @@ public class CrankshaftBlockEntity extends KineticBlockEntity {
 	 * renderer also removes the separator it had already inserted when this returns
 	 * false, so declining costs nothing.
 	 *
-	 * <p>Reaching for the client player here follows Create's own precedent -
-	 * {@code KineticBlockEntity#addToTooltip} uses client-only types too. This is
-	 * only ever invoked from the overlay renderer, which is client-side by
-	 * definition.
+	 * <p>The client player is fetched through {@link ClientEngineEvents} rather than
+	 * from {@code Minecraft} directly. Assigning a {@code LocalPlayer} to a
+	 * {@code Player} makes the JVM load that client-only class while it verifies
+	 * <i>this</i> one, which crashes a dedicated server at startup.
 	 */
 	@Override
 	public boolean addToTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
-		Player player = Minecraft.getInstance().player;
+		Player player = ClientEngineEvents.localPlayer();
 		if (player == null || GogglesItem.isWearingGoggles(player))
 			return false;
 

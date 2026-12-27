@@ -144,5 +144,15 @@
   "engineered_combustion.gui.wear_risk.overspeed": "Überdrehzahl",
   "engineered_combustion.gui.wear_risk.heavy_load": "Hohe Last",
   "engineered_combustion.gui.stop_engine_before_servicing": "Motor vor der Wartung abstellen",
-  "engineered_combustion.gui.value.unavailable": "Nicht verfügbar"
+  "engineered_combustion.gui.value.unavailable": "Nicht verfügbar",
+  "block.engineered_combustion.crankshaft.tooltip.summary": "Die Basis eines _Motors_. Oben kommt ein _Zylinder_ drauf, darunter eine _Ölwanne_ und an ein Ende ein _Schwungrad_. Bis zu _vier_ in einer Reihe bilden einen Motor. _Rechtsklick_ mit leerer Hand schaltet die Zündung, eine _Handkurbel_ startet ihn.",
+  "block.engineered_combustion.cylinder.tooltip.summary": "Gehört auf eine _Kurbelwelle_. _Kolbeneinheit_ und _Zündkerze_ werden per Rechtsklick eingebaut.",
+  "block.engineered_combustion.flywheel.tooltip.summary": "Gehört an _ein_ Ende des Motors und gibt dessen Leistung ab. Jeder Motor braucht genau _eines_. Die Werte gelten pro _zündendem Zylinder_.",
+  "block.engineered_combustion.carburetor.tooltip.summary": "Gehört auf _einen_ beliebigen Zylinder und versorgt den ganzen Motor. Mit _Benzin_ füllen, egal ob aus dieser oder einer anderen Mod. Das Feld an der Seite stellt das _Gas_ ein.",
+  "block.engineered_combustion.oil_sump.tooltip.summary": "Gehört unter _eine_ beliebige Kurbelwelle und schmiert den ganzen Motor. Mit _Motoröl_ füllen. Ohne Öl ist der Motor schwach und _verschleißt_ schnell.",
+  "item.engineered_combustion.air_filter.tooltip.summary": "Per Rechtsklick in einen _Vergaser_ einbauen. Ohne Filter verschleißen die Zylinder _viermal_ so schnell.",
+  "item.engineered_combustion.piston_assembly.tooltip.summary": "Per Rechtsklick in einen _Zylinder_ einbauen. Bei schlechter _Kompression_ gegen eine neue tauschen.",
+  "item.engineered_combustion.spark_plug.tooltip.summary": "Per Rechtsklick in einen _Zylinder_ einbauen. Ohne Zündkerze zündet der Zylinder nicht.",
+  "item.engineered_combustion.redstone_control_module.tooltip.summary": "Per Rechtsklick in eine _Kurbelwelle_ einbauen. Damit steuert _Redstone_ Zündung, Gas oder beides.",
+  "item.engineered_combustion.petroleum_residue.tooltip.summary": "Bleibt übrig, wenn _Rohöl_ in einem _Mixer_ erhitzt wird, egal aus welcher Mod. Mit einem _Zinkklumpen_ wird daraus _Motoröl_."
 }

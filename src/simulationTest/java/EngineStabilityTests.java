@@ -52,7 +52,7 @@ public class EngineStabilityTests {
 		}
 
 		public boolean hasFuel() {
-			return mb >= EngineTuning.FUEL_PER_COMBUSTION_MB;
+			return mb >= EngineTuning.FUEL_CHARGES_PER_COMBUSTION;
 		}
 
 		public boolean consume(int amount) {

@@ -8,6 +8,7 @@ import dev.engineeredcombustion.network.ECPackets;
 import dev.engineeredcombustion.registry.ECBlockEntityTypes;
 import dev.engineeredcombustion.registry.ECBlocks;
 import dev.engineeredcombustion.registry.ECDataComponents;
+import dev.engineeredcombustion.registry.ECConfig;
 import dev.engineeredcombustion.registry.ECCreativeTabs;
 import dev.engineeredcombustion.registry.ECFluids;
 import dev.engineeredcombustion.registry.ECItems;
@@ -18,6 +19,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
@@ -48,6 +50,7 @@ public class EngineeredCombustion {
 		// being a free repair.
 		ECDataComponents.register(modEventBus);
 		ECSounds.register(modEventBus);
+		modContainer.registerConfig(ModConfig.Type.SERVER, ECConfig.SERVER_SPEC);
 
 		modEventBus.addListener(EngineeredCombustion::commonSetup);
 		modEventBus.addListener(EngineeredCombustion::registerCapabilities);

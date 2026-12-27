@@ -30,7 +30,7 @@ public class SparkPlugTests {
 	static class Tank implements FuelSupply {
 		int mb;
 		Tank(int mb) { this.mb = mb; }
-		public boolean hasFuel() { return mb >= EngineTuning.FUEL_PER_COMBUSTION_MB; }
+		public boolean hasFuel() { return mb >= EngineTuning.FUEL_CHARGES_PER_COMBUSTION; }
 		public boolean consume(int amount) {
 			if (mb < amount) return false;
 			mb -= amount; return true;
